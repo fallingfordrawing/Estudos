@@ -1,1 +1,1 @@
-{"versao":"1.1.0","data":"2026-12-15","notas":"Exportar o índice das lacunas pelo app; cache separado por endereço."}
+{"versao":"1.1.1","data":"2026-12-16","notas":"Correção: voltar a um ponto de recuperação agora repõe também os órfãos sem matéria; reassociar órfãos cria ponto de recuperação."}

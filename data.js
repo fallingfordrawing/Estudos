@@ -118,6 +118,7 @@ async function podarRecuperacao(max = 5) {
   const ks = await DB.getAllKeys("recuperacao");
   if (ks.length > max) await DB.run(["recuperacao"], t => ks.slice(0, ks.length - max).forEach(k => t.del("recuperacao", k)));
 }
+const chavesDe = M => [M && M.legado && M.legado.chaveArtefato, M && M.legado && M.legado.chaveAntiga].filter(Boolean);
 const snapDe = est => ({ materias: Object.values(est).map(x => x.mat).filter(Boolean), lacunas: Object.values(est).flatMap(x => x.lac), arquivadas: Object.values(est).flatMap(x => x.arq), progresso: Object.values(est).flatMap(x => x.prog), orfaos: Object.values(est).flatMap(x => x.orf) });
 function registrar(t, tipo, resumo) { t.add("registro", { quando: new Date().toISOString(), tipo, resumo }); }
 
@@ -179,9 +180,12 @@ export async function aplicarLacunas(plano) {
   const est = await estadoMaterias(ids);
   // órfãos sem matéria vindos de históricos importados antes do banco: tenta reconhecer pela chave do artefato
   const soltos = (await DB.getAll("orfaos")).filter(x => !x.materia && x.app);
+  // 1.1.1: os órfãos sem matéria que esta importação pode tocar entram no ponto de recuperação (antes ficavam de fora e se perdiam ao voltar)
+  const chavesImport = new Set(ids.flatMap(m => chavesDe(plano.porMateria[m].mat)));
+  const snap = snapDe(est); snap.orfaos = snap.orfaos.concat(soltos.filter(x => chavesImport.has(x.app)));
   const res = { novas: 0, atualizadas: 0, arquivadas: 0, restauradas: 0, progressoAliases: 0, orfaosResolvidos: 0, orfaosEmConflito: 0 };
   await DB.run(["materias", "lacunas", "arquivadas", "progresso", "orfaos", "recuperacao", "registro"], t => {
-    pontoRecuperacao(t, `Antes de importar o banco ${plano.arquivo}`, ids, snapDe(est));
+    pontoRecuperacao(t, `Antes de importar o banco ${plano.arquivo}`, ids, snap);
     for (const m of ids) {
       const P = plano.porMateria[m], E = est[m];
       const mat = Object.assign({}, P.mat, { atualizadoEm: new Date().toISOString() });
@@ -373,13 +377,24 @@ export async function restaurarPonto(n) {
   if (!r) throw new Error("Ponto de recuperação não encontrado.");
   const d = r.dados;
   const atual = r.escopo === "tudo" ? await criarBackup("x") : snapDe(await estadoMaterias(r.materias));
+  // 1.1.1: órfãos do ponto que hoje não estão ligados a estas matérias (ex.: órfãos sem matéria) também são capturados e substituídos,
+  // para que a volta reponha exatamente o que havia e o novo ponto permita desfazê-la
+  let ausentes = []; // órfãos que a volta vai recriar e que hoje não existem: o novo ponto os apaga se a volta for desfeita
+  if (r.escopo !== "tudo" && !d.soProgresso) {
+    const ja = new Set(atual.orfaos.map(x => x.n));
+    const extra = (d.orfaos || []).map(x => x.n).filter(n => n !== undefined && !ja.has(n));
+    const achados = extra.length ? await DB.getMany("orfaos", extra) : [];
+    atual.orfaos = atual.orfaos.concat(achados.filter(Boolean));
+    ausentes = extra.filter((n, i) => !achados[i]);
+  }
   await DB.run(["materias", "lacunas", "arquivadas", "progresso", "orfaos", "recuperacao", "registro"], t => {
-    pontoRecuperacao(t, `Antes de voltar ao ponto de ${new Date(r.criadoEm).toLocaleString("pt-BR")}`, r.escopo === "tudo" ? null : r.materias, d.soProgresso ? { materias: [], lacunas: [], arquivadas: [], progresso: atual.progresso, orfaos: [], soProgresso: true } : { materias: atual.materias, lacunas: atual.lacunas, arquivadas: atual.arquivadas, progresso: atual.progresso, orfaos: atual.orfaos });
+    pontoRecuperacao(t, `Antes de voltar ao ponto de ${new Date(r.criadoEm).toLocaleString("pt-BR")}`, r.escopo === "tudo" ? null : r.materias, d.soProgresso ? { materias: [], lacunas: [], arquivadas: [], progresso: atual.progresso, orfaos: [], soProgresso: true } : { materias: atual.materias, lacunas: atual.lacunas, arquivadas: atual.arquivadas, progresso: atual.progresso, orfaos: atual.orfaos, orfaosAusentes: ausentes });
     if (r.escopo === "tudo") { ["materias", "lacunas", "arquivadas", "progresso", "orfaos"].forEach(s => t.clear(s)); }
     else {
       const sets = d.soProgresso ? ["progresso"] : ["materias", "lacunas", "arquivadas", "progresso", "orfaos"];
       const cur = { materias: atual.materias.map(x => x.id), lacunas: atual.lacunas.map(x => x.uid), arquivadas: atual.arquivadas.map(x => x.uid), progresso: atual.progresso.map(x => x.uid), orfaos: atual.orfaos.map(x => x.n) };
       sets.forEach(s => cur[s].forEach(k => t.del(s, k)));
+      if (!d.soProgresso) (d.orfaosAusentes || []).forEach(n => t.del("orfaos", n));
     }
     (d.materias || []).forEach(x => t.put("materias", x)); (d.lacunas || []).forEach(x => t.put("lacunas", x)); (d.arquivadas || []).forEach(x => t.put("arquivadas", x));
     (d.progresso || []).forEach(x => t.put("progresso", x)); (d.orfaos || []).forEach(x => t.put("orfaos", x));
@@ -510,8 +525,9 @@ export async function reconciliarOrfaos() {
   const orf = await DB.getAll("orfaos");
   const mats = await DB.getAll("materias");
   let resolvidos = 0, conflitos = 0;
+  const porMat = []; // 1.1.1: tudo numa transação só, com ponto de recuperação (antes apagava órfãos sem ponto)
   for (const M of mats) {
-    const chaves = [M.legado && M.legado.chaveArtefato, M.legado && M.legado.chaveAntiga].filter(Boolean);
+    const chaves = chavesDe(M);
     const meus = orf.filter(o => REPROC.includes(o.motivo) && (o.materia === M.id || (!o.materia && chaves.includes(o.app))));
     if (!meus.length) continue;
     const [lac, prog] = await Promise.all([DB.getAllKeys("lacunas", "materia", M.id), DB.getAll("progresso", "materia", M.id)]);
@@ -529,12 +545,21 @@ export async function reconciliarOrfaos() {
       if (c === "importar" || c === "atualizar") local.set(id, v);
       resolvidos++;
     }
-    if (!ops.length) continue;
-    await DB.run(["progresso", "orfaos", "registro"], t => {
+    if (ops.length) porMat.push({ M, ops });
+  }
+  if (!porMat.length) return { resolvidos, conflitos };
+  const ids = porMat.map(x => x.M.id);
+  const snap = snapDe(await estadoMaterias(ids));
+  const ja = new Set(snap.orfaos.map(x => x.n));
+  snap.orfaos = snap.orfaos.concat(porMat.flatMap(x => x.ops.map(y => y.o)).filter(o => !ja.has(o.n)));
+  await DB.run(["progresso", "orfaos", "recuperacao", "registro"], t => {
+    pontoRecuperacao(t, "Antes de reassociar órfãos", ids, snap);
+    for (const { M, ops } of porMat) {
       ops.forEach(x => { if (x.conflito) { t.put("orfaos", Object.assign({}, x.o, { materia: M.id, motivo: "conflito", idNovo: x.id })); return; } if (x.v) t.put("progresso", fromArr(M.id, x.id, x.v)); t.del("orfaos", x.o.n); });
       registrar(t, "reconciliar-orfaos", { materia: M.id, n: ops.length });
-    });
-  }
+    }
+  });
+  await podarRecuperacao();
   return { resolvidos, conflitos };
 }
 /* ---------------- 7. índice das lacunas (para o Claude consultar sem abrir os bancos) ---------------- */
