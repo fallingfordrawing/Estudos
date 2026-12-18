@@ -1,8 +1,9 @@
 // db.js — armazenamento local (IndexedDB). Nada sai do aparelho.
 export const DB_NAME = "tj-estudos";
-export const DB_VERSION = 1; // versão do ESQUEMA do banco local; mudanças exigem migração em onupgradeneeded
+export const DB_VERSION = 2; // versão do ESQUEMA do banco local; mudanças exigem migração em onupgradeneeded
 
-const STORES = {
+// Esquema 1 (app 1.0–1.1.x). NUNCA mudar: a migração parte dele.
+const STORES_V1 = {
   materias: { keyPath: "id" },
   lacunas: { keyPath: "uid", idx: ["materia"] },
   arquivadas: { keyPath: "uid", idx: ["materia"] },
@@ -12,6 +13,20 @@ const STORES = {
   registro: { keyPath: "n", auto: true },
   meta: { keyPath: "k" },
 };
+// Esquema 2 (Etapa 4.2, app 1.2.0): só ACRESCENTA stores (sistema novo de memória). Nada antigo é apagado, reescrito ou estimado.
+//   memoria: k = uid ou "materia#nucleo" (a 4.3 decide), sempre com `materia`; respostas: log de cada resposta (contrato no
+//   MANUAL_TECNICO §2: u, k, t, d, r, c, n, ms, msc, a, md, s); estudos: k = "materia:modulo"; marcadas: uid; sinalizacoes: {u, tipo, nota, dia}.
+//   Índices "geracao" e "nucleo" em lacunas/arquivadas (só entram nelas as atividades que têm o campo).
+const STORES_V2 = {
+  memoria: { keyPath: "k", idx: ["materia"] },
+  respostas: { keyPath: "n", auto: true, idx: ["u", "t", "k"] },
+  estudos: { keyPath: "k", idx: ["materia"] },
+  marcadas: { keyPath: "uid", idx: ["materia"] },
+  sinalizacoes: { keyPath: "n", auto: true, idx: ["u"] },
+};
+const STORES = Object.assign({}, STORES_V1, STORES_V2);
+export const STORES_NOVAS = Object.keys(STORES_V2);
+const criar = (db, defs) => { for (const [name, o] of Object.entries(defs)) { const s = db.createObjectStore(name, { keyPath: o.keyPath, autoIncrement: !!o.auto }); (o.idx || []).forEach(i => s.createIndex(i, i)); } };
 
 let dbp = null;
 export function open() {
@@ -21,12 +36,15 @@ export function open() {
     try { rq = indexedDB.open(DB_NAME, DB_VERSION); } catch (e) { rej(e); return; }
     rq.onupgradeneeded = ev => {
       const db = rq.result;
-      // v0 -> v1: cria tudo. Futuras versões: acrescentar blocos `if (ev.oldVersion < N) {...}` sem apagar dados.
-      if (ev.oldVersion < 1) {
-        for (const [name, o] of Object.entries(STORES)) {
-          const s = db.createObjectStore(name, { keyPath: o.keyPath, autoIncrement: !!o.auto });
-          (o.idx || []).forEach(i => s.createIndex(i, i));
-        }
+      // Blocos `if (ev.oldVersion < N) {...}` em sequência, sem apagar dados. Se um bloco falhar, a transação de
+      // atualização é desfeita inteira e o banco continua na versão anterior, intacto.
+      if (ev.oldVersion < 1) criar(db, STORES_V1);
+      if (ev.oldVersion < 2) {
+        criar(db, STORES_V2);
+        const t = rq.transaction;
+        for (const st of ["lacunas", "arquivadas"]) { t.objectStore(st).createIndex("geracao", "geracao"); t.objectStore(st).createIndex("nucleo", "nucleo"); }
+        // gancho só para testes automáticos de falha na migração (nunca definido no uso normal)
+        if (globalThis.__TJ_FAIL_UPGRADE) { try { t.abort(); } catch (_) {} }
       }
     };
     rq.onsuccess = () => { const db = rq.result; db.onversionchange = () => { db.close(); dbp = null; }; res(db); };
