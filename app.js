@@ -3,7 +3,7 @@ import * as DB from "./db.js";
 import * as S from "./srs.js";
 import * as X from "./data.js";
 
-export const APP_VERSION = "1.1.1";
+export const APP_VERSION = "1.2.0-dev";
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const fmt = s => esc(s).replace(/\*\*(.+?)\*\*/g, "<mark>$1</mark>").replace(/\n/g, "<br>");
@@ -35,7 +35,9 @@ function derive(M) {
   return M;
 }
 async function loadAll() {
-  const [mats, prog, keys, meta] = await Promise.all([DB.getAll("materias"), DB.getAll("progresso"), DB.getAllKeys("lacunas"), DB.getAll("meta")]);
+  const [mats, prog, keys0, meta, g2] = await Promise.all([DB.getAll("materias"), DB.getAll("progresso"), DB.getAllKeys("lacunas"), DB.getAll("meta"), DB.getAllKeys("lacunas", "geracao", 2)]);
+  // 1.2.0-dev (Etapa 4.2): atividades da geração 2 ainda não entram no estudo (a resolução delas chega na 4.4)
+  const G2 = new Set(g2); const keys = G2.size ? keys0.filter(u => !G2.has(u)) : keys0;
   MATS.clear(); mats.sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR")).forEach(m => MATS.set(m.id, derive(m)));
   PR.clear(); prog.forEach(r => PR.set(r.uid, [r.s, r.p, r.due, r.ok, r.err]));
   for (const [u, v] of pendentes) PR.set(u, v);
@@ -46,7 +48,7 @@ async function loadAll() {
 }
 async function cardsOf(m) {
   if (CARDS.has(m)) return CARDS.get(m);
-  const M = MATS.get(m); const L = await DB.getAll("lacunas", "materia", m);
+  const M = MATS.get(m); const L = (await DB.getAll("lacunas", "materia", m)).filter(l => l.geracao !== 2);
   const artOrd = new Map(M._artOrd.map((a, i) => [a.id, i]));
   const D = L.map(l => {
     const d = { uid: l.uid, m, id: l.id, t: l.assunto, ar: l.artigo, ref: l.ref, k: l.tipo, s: l.enunciado, a: l.resposta, o: l.opcoes, w: l.explicacao, img: l.imagem, ordem: l.ordem };
@@ -372,7 +374,7 @@ async function viewManage(open) {
   ${sec("hist", "Histórico de desempenho", `<p><b>Importar</b> históricos exportados dos artefatos antigos ou deste app (vários de uma vez). Progresso mais novo nunca é substituído por um mais antigo; quando não dá para saber qual vale, o app pergunta.</p><div class="hrow"><button class="pri" id="btHist">Escolher históricos</button></div><div id="histOut"></div>
     <p style="margin-top:14px"><b>Exportar</b> o histórico (só o progresso, sem as lacunas).</p><select id="selHist"><option value="">Todas as matérias</option>${opts}</select><div class="hrow"><button id="btHistEx">Preparar arquivo de histórico</button></div><div id="histExOut"></div>`)}
   ${sec("indice", "Índice das lacunas (para o Projeto do Claude)", `<p>Gera o <span class="mono">INDICE_LACUNAS.json</span> com o que existe hoje neste aparelho: matérias, módulos, assuntos, artigos, partes, contagens, próximos códigos livres e a lista resumida de cada lacuna (código, assunto, artigo, parte, tipo, resposta e frase). Serve para o Claude evitar lacunas repetidas sem abrir os bancos inteiros. Não contém seu progresso.</p><div class="hrow"><button class="pri" id="btIdx">Preparar índice</button></div><div id="idxOut"></div>`)}
-  ${sec("backup", "Backup completo", `<p>O backup completo guarda matérias, lacunas, lacunas arquivadas, progresso, registros órfãos e preferências. Guarde no iCloud Drive.</p><div class="hrow"><button class="pri" id="btBk">Preparar backup completo</button></div><div id="bkOut"></div><p style="margin-top:14px"><b>Restaurar</b> um backup substitui todo o conteúdo atual (um ponto de recuperação é criado antes).</p><div class="hrow"><button id="btBkR">Escolher backup para restaurar</button></div><div id="bkROut"></div>`)}
+  ${sec("backup", "Backup completo", `<p>O backup completo guarda matérias, atividades, atividades arquivadas, progresso, registros órfãos, preferências e os dados do sistema novo. Guarde no iCloud Drive e confira se o arquivo foi salvo.</p><div class="hrow"><button class="pri" id="btBk">Preparar backup completo</button></div><div id="bkOut"></div><p style="margin-top:14px"><b>Restaurar</b> um backup substitui todo o conteúdo atual (um ponto de recuperação é criado antes).</p><div class="hrow"><button id="btBkR">Escolher backup para restaurar</button></div><div id="bkROut"></div>`)}
   ${sec("corr", "Corrigir lacunas (JSON de correções)", `<p>Aplica um arquivo <span class="mono">tj-correcoes</span>: editar, adicionar, arquivar, restaurar ou excluir lacunas. O progresso de cada lacuna é preservado (na exclusão ele vai para os registros órfãos).</p><div class="hrow"><button class="pri" id="btCor">Escolher arquivo de correções</button></div><div id="corOut"></div>`)}
   ${sec("busca", "Procurar, arquivar ou excluir uma lacuna", `<select id="selBusca"><option value="">Todas as matérias</option>${opts}</select><input type="search" id="qBusca" placeholder="Texto ou código da lacuna"><div class="hrow"><button id="btBusca">Procurar</button><label style="display:flex;gap:6px;align-items:center;font-size:14px"><input type="checkbox" id="cbArq"> incluir arquivadas</label></div><div id="buscaOut"></div>`)}
   ${sec("rec", "Pontos de recuperação", `<p class="hint">Criados automaticamente antes de cada operação. Ficam os 5 mais recentes.</p><div id="recOut"></div>`)}
@@ -380,7 +382,7 @@ async function viewManage(open) {
   ${sec("orf", "Registros órfãos (histórico sem lacuna correspondente)", `<div id="orfOut"></div>`)}
   ${sec("upd", "Atualizações do aplicativo", `<div id="updOut"></div><div class="hrow"><button id="btUpd">Procurar atualização</button></div>`)}
   ${sec("log", "Registro de operações", `<div id="logOut"></div>`)}
-  ${sec("reset", "Apagar o conteúdo deste aparelho", `<p>Remove matérias, lacunas, progresso e órfãos deste aparelho. Um ponto de recuperação é criado antes. Faça um backup completo primeiro.</p><input type="text" id="txReset" placeholder="Digite APAGAR para confirmar"><div class="hrow"><button class="dang" id="btReset">Apagar conteúdo</button></div><div id="resetOut"></div>`)}
+  ${sec("reset", "Apagar o conteúdo deste aparelho", `<p>Remove matérias, lacunas, progresso, órfãos e os dados do sistema novo deste aparelho. Um ponto de recuperação é criado antes. Faça um backup completo primeiro.</p><input type="text" id="txReset" placeholder="Digite APAGAR para confirmar"><div class="hrow"><button class="dang" id="btReset">Apagar conteúdo</button></div><div id="resetOut"></div>`)}
   <p class="hint">Versão do app ${APP_VERSION} · banco local v${DB.DB_VERSION}</p></div>`;
   bindBanners();
   const lazy = { armaz: armazInfo, rec: recInfo, orf: orfInfo, upd: updInfo, log: logInfo };
@@ -430,8 +432,12 @@ async function planLacunas(fs) {
     }
     if (p.invalidas.length) h += `<div class="banner err"><b>${p.invalidas.length} lacunas com erro não serão importadas:</b></div>` + listaCurta(p.invalidas, x => `<p><span class="mono">${esc(x.materia)}:${esc(x.id)}</span> — ${esc(x.erros.join("; "))}</p>`);
     if (p.duplicadasNoArquivo.length) h += `<p class="er">${p.duplicadasNoArquivo.length} lacunas aparecem repetidas no arquivo; só a primeira será usada.</p>`;
+    if (p.ops.length) h += `<p><b>Operações do arquivo</b> (${p.ops.length - p.opsComErro} de ${p.ops.length} válidas; aplicadas juntas com a importação):</p>` + listaCurta(p.ops, x => `<p class="${x.erros.length ? "er" : ""}"><b>${esc(x.op || "?")}</b> <span class="mono">${esc(x.materia || "")}:${esc(x.id || "")}</span> ${x.erros.length ? "— " + esc(x.erros.join("; ")) : x.op === "editar" ? "— muda " + esc(x.campos.join(", ") || "nada") : x.antes ? "— " + esc(String(x.antes.enunciado || "").slice(0, 120)) : ""}</p>`, 300);
+    if (p.opsComErro) h += `<div class="banner err"><b>Há operações com erro: este arquivo não pode ser importado.</b>Nada será gravado até o arquivo ser corrigido.</div>`;
+    if (X.exigeBackup(p) && !p.backupHoje) h += `<div class="banner err"><b>Faça um backup completo hoje antes desta importação.</b>Ela traz atividades do sistema novo ou arquiva atividades. Vá em Gerenciamento › Backup completo, salve o arquivo e confira se ele apareceu em Arquivos/iCloud. Depois escolha este arquivo de novo.</div>`;
   });
-  if (planos.length) h += `<div class="hrow"><button class="pri" id="lacGo">Confirmar importação</button><button id="lacNo">Cancelar</button></div>`;
+  const bloqueado = planos.some(p => p.opsComErro || (X.exigeBackup(p) && !p.backupHoje));
+  if (planos.length && !bloqueado) h += `<div class="hrow"><button class="pri" id="lacGo">Confirmar importação</button><button id="lacNo">Cancelar</button></div>`;
   out.innerHTML = h || "<p>Nada a importar.</p>";
   out.querySelectorAll("[data-alt]").forEach(b => b.onclick = () => { const [pi, m, i, v] = b.dataset.alt.split("|"); planos[+pi].porMateria[m].alteradas[+i].usar = v; b.parentNode.querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b)); });
   out.querySelectorAll("[data-rest]").forEach(c => c.onchange = () => { const [pi, m] = c.dataset.rest.split("|"); planos[+pi].porMateria[m].arquivadasNoAparelho.forEach(a => a.restaurar = c.checked); });
@@ -439,7 +445,7 @@ async function planLacunas(fs) {
   if ($("lacNo")) $("lacNo").onclick = () => out.innerHTML = "";
   if ($("lacGo")) $("lacGo").onclick = e => ocupado(e.target, async () => {
     let r = "";
-    for (const p of planos) { try { const x = await X.aplicarLacunas(p); r += `<p class="ok">${esc(p.arquivo)}: ${x.novas} novas, ${x.atualizadas} atualizadas, ${x.restauradas} restauradas, ${x.arquivadas} arquivadas${x.progressoAliases ? `, ${x.progressoAliases} progressos migrados de códigos antigos` : ""}${x.orfaosResolvidos ? `, ${x.orfaosResolvidos} registros órfãos reencontrados` : ""}${x.orfaosEmConflito ? `, <span class="er">${x.orfaosEmConflito} órfãos em conflito (resolva em Registros órfãos)</span>` : ""}.</p>`; } catch (e) { r += `<p class="er">${esc(p.arquivo)}: nada foi gravado — ${esc(e.message)}</p>`; } }
+    for (const p of planos) { try { const x = await X.aplicarLacunas(p); r += `<p class="ok">${esc(p.arquivo)}: ${x.novas} novas, ${x.atualizadas} atualizadas, ${x.restauradas} restauradas, ${x.arquivadas} arquivadas${x.progressoAliases ? `, ${x.progressoAliases} progressos migrados de códigos antigos` : ""}${x.orfaosResolvidos ? `, ${x.orfaosResolvidos} registros órfãos reencontrados` : ""}${x.orfaosEmConflito ? `, <span class="er">${x.orfaosEmConflito} órfãos em conflito (resolva em Registros órfãos)</span>` : ""}${x.opEditadas + x.opArquivadas + x.opRestauradas ? `; operações: ${x.opEditadas} editadas, ${x.opArquivadas} arquivadas, ${x.opRestauradas} restauradas` : ""}.</p>`; } catch (e) { r += `<p class="er">${esc(p.arquivo)}: nada foi gravado — ${esc(e.message)}</p>`; } }
     await loadAll(); pedirPersist(); out.innerHTML = r;
   });
 }
@@ -474,10 +480,12 @@ async function planBackup(f) {
   const out = $("bkROut"); if (!f) return; if (f.erro) return erro(out, f.erro);
   let p; try { p = X.planejarBackup(f.obj); } catch (e) { return erro(out, e); }
   const c = p.contagem;
+  const novos = p.versaoFormato === 2 ? null : await X.dadosNovosNoAparelho();
+  const avisoV1 = novos && novos.total ? `<div class="banner err"><b>Este backup é do formato antigo e não tem os dados do sistema novo.</b>Restaurar apaga o que o sistema novo guardou neste aparelho (memória, respostas, datas de estudo, marcadas, sinalizações e preferências novas). Um ponto de recuperação é criado antes.<p><label><input type="checkbox" id="bkV1ok"> Entendi e quero substituir também os dados do sistema novo</label></p></div>` : "";
   out.innerHTML = `<table class="rep"><tr><th colspan="2">${esc(f.nome)} · criado em ${esc(dataBR(p.criadoEm))} (app ${esc(p.appVersao || "?")})</th></tr><tr><td>Matérias</td><td class="n">${c.materias}</td></tr><tr><td>Lacunas</td><td class="n">${c.lacunas}</td></tr><tr><td>Arquivadas</td><td class="n">${c.arquivadas}</td></tr><tr><td>Progresso</td><td class="n">${c.progresso}</td></tr><tr><td>Órfãos</td><td class="n">${c.orfaos}</td></tr></table>` +
-    (p.erros.length ? `<div class="banner err"><b>O backup tem ${p.erros.length} registros inválidos. A restauração foi bloqueada.</b></div>` + listaCurta(p.erros, x => `<p>${esc(x)}</p>`) : `<p>Restaurar substitui todo o conteúdo atual. Se quiser só juntar o progresso, use “Importar históricos” com este mesmo arquivo.</p><div class="hrow"><button class="dang" id="bkGoR">Restaurar este backup</button><button id="bkNoR">Cancelar</button></div>`);
+    (p.erros.length ? `<div class="banner err"><b>O backup tem ${p.erros.length} registros inválidos. A restauração foi bloqueada.</b></div>` + listaCurta(p.erros, x => `<p>${esc(x)}</p>`) : `${avisoV1}<p>Restaurar substitui todo o conteúdo atual. Se quiser só juntar o progresso, use “Importar históricos” com este mesmo arquivo.</p><div class="hrow"><button class="dang" id="bkGoR">Restaurar este backup</button><button id="bkNoR">Cancelar</button></div>`);
   if ($("bkNoR")) $("bkNoR").onclick = () => out.innerHTML = "";
-  if ($("bkGoR")) $("bkGoR").onclick = e => ocupado(e.target, async () => { try { await X.restaurarBackup(p); await loadAll(); out.innerHTML = `<p class="ok">Backup restaurado.</p>`; } catch (e) { erro(out, e); } });
+  if ($("bkGoR")) $("bkGoR").onclick = e => ocupado(e.target, async () => { try { if ($("bkV1ok") && !$("bkV1ok").checked) throw new Error("Marque a confirmação acima para substituir os dados do sistema novo."); await X.restaurarBackup(p, { substituirNovos: !!($("bkV1ok") && $("bkV1ok").checked) }); await loadAll(); out.innerHTML = `<p class="ok">Backup restaurado.</p>`; } catch (e) { erro(out, e); } });
 }
 async function planCor(f) {
   const out = $("corOut"); if (!f) return; if (f.erro) return erro(out, f.erro);
