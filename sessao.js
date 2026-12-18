@@ -67,7 +67,7 @@ export async function carregarBase(materia, o = {}) {
   const [lacs, mem, resp, est] = await Promise.all([
     o.lacs ? Promise.resolve(o.lacs) : DB.getAll("lacunas", "materia", materia).then(L => L.filter(apresentavel)),
     DB.getAll("memoria", "materia", materia),
-    DB.getAll("respostas", "t", IDBKeyRange.lowerBound(desde)),
+    o.resp ? Promise.resolve(o.resp.filter(r => r.t >= desde)) : DB.getAll("respostas", "t", IDBKeyRange.lowerBound(desde)), // o.resp: linhas já lidas (evita reler o log inteiro por matéria)
     DB.getAll("estudos", "materia", materia)]);
   return { materia, dia, lacs, mem: new Map(mem.map(r => [r.k, r])), resp: resp.filter(r => r.u && materiaDe(r.u) === materia), teoria: new Map(est.map(r => [r.k, r.teoria == null ? null : r.teoria])) };
 }
