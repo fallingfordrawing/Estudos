@@ -579,4 +579,4 @@ async function boot() {
   if (MATS.size) pedirPersist();
 }
 boot();
-window.__TJ = { DB, X, S, loadAll, go, PR, MATS, version: APP_VERSION, get sess() { return SESSION; }, get route() { return route; } }; // usado pelos testes automáticos
+window.__TJ = { DB, X, S, loadAll, go, PR, MATS, cardsOf, get ACTIVE() { return ACTIVE; }, version: APP_VERSION, get sess() { return SESSION; }, get route() { return route; } }; // usado pelos testes automáticos
