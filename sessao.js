@@ -116,6 +116,20 @@ export function listaSequencial(base, o) {
 }
 export const listaLivre = (lacs, semente) => embaralharDet(lacs.map(l => ({ u: l.uid, k: M.chave(materiaDe(l.uid), l), pool: "man", tipo: "livre" })), semente);
 
+/** Todas as atividades do(s) módulo(s) na ordem pedagógica (módulo → assunto → ordem); entram como treino livre (sem memória nem agenda). */
+export function listaOrdenada(lacs, Mt) {
+  const mi = new Map((Mt.modulos || []).map((m, i) => [m.id, i])), ass = id => (Mt._ass && Mt._ass.get(id)) || {};
+  const chave = l => { const x = ass(l.assunto); return [mi.get(x.modulo) ?? 1e6, x.ordem ?? 1e6, l.ordem ?? 0]; };
+  return lacs.slice().sort((p, q) => { const a = chave(p), b = chave(q); for (let i = 0; i < 3; i++) if (a[i] !== b[i]) return a[i] - b[i]; return p.id < q.id ? -1 : 1; })
+    .map(l => ({ u: l.uid, k: M.chave(materiaDe(l.uid), l), pool: "man", tipo: "livre" }));
+}
+/** "Mais 15 minutos" (opcional): 15 min no total, divididos entre as matérias da sessão (no máximo 3; mínimo de 5 min cada). Não muda a meta. */
+export const EXTRA_MIN = 15;
+export function blocosExtra(blocos) {
+  const bs = blocos.length > 3 ? blocos.slice(0, 3) : blocos, per = EXTRA_MIN / bs.length;
+  return bs.map(b => ({ materia: b.materia, modulos: b.modulos || null, minutos: per }));
+}
+
 /* ---------- estado da sessão ---------- */
 /** cfg: {modo: tempo|quantidade|sequencial|livre|repescagem, blocos:[{materia, minutos?, qtd?, modulos?:[ids], fila?:[itens]}]} */
 export function novaSessao(cfg, agora, dia) {

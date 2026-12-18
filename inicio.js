@@ -3,7 +3,7 @@ import * as DB from "./db.js";
 import * as SS from "./sessao.js";
 import { today } from "./srs.js";
 
-const MODOS = [["tempo", "Por tempo", "Padrão: o app escolhe o que estudar em cada matéria."], ["quantidade", "Por quantidade", "Uma rodada com o número de questões que você escolher."], ["sequencial", "Módulo em sequência", "Atividades ainda não vistas do módulo, na ordem da apostila."], ["livre", "Treino livre", "Tudo embaralhado. Não muda sua memória nem sua agenda."]];
+const MODOS = [["tempo", "Por tempo", "Padrão: o app escolhe o que estudar em cada matéria."], ["quantidade", "Por quantidade", "Uma rodada com o número de questões que você escolher."], ["sequencial", "Módulo em sequência", "Na ordem da apostila. Escolha abaixo: só as inéditas, ou todas as atividades do módulo (treino livre)."], ["livre", "Treino livre", "Tudo embaralhado. Não muda sua memória nem sua agenda."]];
 const num = (v, d, a = 1, b = 999) => { const n = Math.round(Number(v)); return Number.isFinite(n) && n >= a && n <= b ? n : d; };
 
 export async function viewInicio(H) {
@@ -18,8 +18,9 @@ export async function viewInicio(H) {
   // sugestão facultativa: matérias estudadas há mais tempo (ou ainda não estudadas) primeiro; nunca impõe nada
   const ordem = mats2.slice().sort((a, b) => (res.ult.get(a.id) ?? -1e9) - (res.ult.get(b.id) ?? -1e9) || a.nome.localeCompare(b.nome, "pt-BR"));
   const hoje = ordem.slice(0, 4);
-  let h = H.banners();
+  let h = H.banners({ backup: false });
   if (!MATS.size) {
+    h = H.banners();
     $("view").innerHTML = h + `<div class="box"><h2>Bem-vindo</h2><p>Nenhuma matéria importada ainda. O aplicativo não traz as atividades dentro dele: elas ficam nos arquivos do seu banco, guardados no seu iCloud.</p><div class="hrow"><button class="pri" id="goMan">Ir para o Gerenciamento</button></div></div>`;
     H.bindBanners(); $("goMan").onclick = () => H.go({ v: "manage", open: "lacunas" }); return;
   }
@@ -31,6 +32,7 @@ export async function viewInicio(H) {
     h += `<button class="qprim" id="hGo">Estudar agora</button><button class="sec" id="hPick">Escolher matérias</button>`;
   }
   h += `</section>`;
+  h += H.bannerBackup().replace('class="banner info"', 'class="banner info discreto"');  // aviso de backup: discreto, abaixo do cartão Hoje
   if (temG2 && !valida) h += `<div class="hjl"><p class="hl">Sugestão para hoje</p><div class="chipl">${hoje.map(M => `<span class="chip2">${esc(M.nome)} <em>${minDe(M.id)} min</em></span>`).join("")}</div><p class="hs">É só uma sugestão: você escolhe o que estudar.</p></div>`;
   if (!temG2) h += `<div class="box acolhe"><h2>Seu novo plano está a caminho</h2><p>As atividades reformuladas ainda não chegaram ao aplicativo. Enquanto isso, você pode praticar à vontade com as atividades do sistema anterior no treino livre: nada do que você fizer ali muda sua agenda.</p></div>`;
   h += `<div class="box" id="pk" hidden></div>`;
@@ -48,12 +50,13 @@ export async function viewInicio(H) {
 /** Painel "Escolher matérias": modo, matérias, minutos ou questões, módulos. Seleção sempre manual. */
 function painel(H, ordem, minDe) {
   const { $, esc, PREF } = H, box = $("pk"); if (!box.hidden) { box.hidden = true; return; }
-  let modo = PREF.get("pref:modoSessao") || "tempo"; if (!MODOS.some(m => m[0] === modo)) modo = "tempo";
+  let seqTodas = PREF.get("pref:seqTodas") === true, modo = PREF.get("pref:modoSessao") || "tempo"; if (!MODOS.some(m => m[0] === modo)) modo = "tempo";
   const desenhar = () => {
-    box.innerHTML = `<h2>Escolher matérias</h2><div class="seg" role="group" aria-label="Forma de estudar">${MODOS.map(([v, n]) => `<button data-v="${v}" aria-pressed="${modo === v}" class="${modo === v ? "on" : ""}">${n}</button>`).join("")}</div><p class="hint">${esc(MODOS.find(m => m[0] === modo)[2])}</p>
+    box.innerHTML = `<h2>Escolher matérias</h2><div class="seg" role="group" aria-label="Forma de estudar">${MODOS.map(([v, n]) => `<button data-v="${v}" aria-pressed="${modo === v}" class="${modo === v ? "on" : ""}">${n}</button>`).join("")}</div><p class="hint">${esc(MODOS.find(m => m[0] === modo)[2])}</p>${modo === "sequencial" ? `<div class="seg" role="group" aria-label="Quais atividades"><button data-q="ineditas" aria-pressed="${!seqTodas}" class="${!seqTodas ? "on" : ""}">Só as inéditas</button><button data-q="todas" aria-pressed="${seqTodas}" class="${seqTodas ? "on" : ""}">Todas do módulo<br><small>treino livre: não muda memória nem agenda</small></button></div>` : ""}
     <div class="pkl">${ordem.map(M => `<div class="pkm" data-m="${esc(M.id)}"><label class="pkc"><input type="checkbox" class="pkx"> <span>${esc(M.nome)}</span></label>${modo === "tempo" || modo === "quantidade" ? `<span class="pkn"><input class="pkv" type="number" inputmode="numeric" min="1" max="${modo === "tempo" ? 180 : 200}" value="${modo === "tempo" ? minDe(M.id) : 10}" aria-label="${modo === "tempo" ? "Minutos" : "Questões"} em ${esc(M.nome)}"> ${modo === "tempo" ? "min" : "questões"}</span>` : ""}<button class="pkb" type="button">Módulos</button><div class="pkmods" hidden></div></div>`).join("")}</div>
     <p class="hint" id="pkErro" role="alert" hidden></p><div class="hrow"><button class="qprim" id="pkGo">Começar</button></div>`;
     box.querySelectorAll(".seg button").forEach(b => b.onclick = () => { modo = b.dataset.v; H.setPref("pref:modoSessao", modo); desenhar(); });
+    box.querySelectorAll("[data-q]").forEach(b => b.onclick = () => { seqTodas = b.dataset.q === "todas"; H.setPref("pref:seqTodas", seqTodas); desenhar(); });
     box.querySelectorAll(".pkb").forEach(b => b.onclick = async () => {
       const row = b.closest(".pkm"), div = row.querySelector(".pkmods"), m = row.dataset.m;
       if (!div.hidden) { div.hidden = true; return; }
@@ -78,6 +81,11 @@ function painel(H, ordem, minDe) {
       const todas = []; for (const x of sel) { const Mt = H.MATS.get(x.materia), set = x.modulos && new Set(x.modulos); todas.push(...(await DB.getAll("lacunas", "materia", x.materia)).filter(l => l.geracao === 2 && (!set || set.has((Mt._ass.get(l.assunto) || {}).modulo)))); }
       if (!todas.length) return erro("Não há atividades nesta seleção.");
       return H.iniciarSessao({ modo: "livre", blocos: [{ materia: "*", fila: SS.listaLivre(todas, Date.now()) }] });
+    }
+    if (modo === "sequencial" && seqTodas) {
+      const todas = []; for (const x of sel) { const Mt = H.MATS.get(x.materia), set = x.modulos && new Set(x.modulos); const L = (await DB.getAll("lacunas", "materia", x.materia)).filter(l => l.geracao === 2 && (!set || set.has((Mt._ass.get(l.assunto) || {}).modulo))); todas.push(...SS.listaOrdenada(L, Mt)); }
+      if (!todas.length) return erro("Não há atividades nesta seleção.");
+      return H.iniciarSessao({ modo: "livre", ordenado: true, blocos: [{ materia: "*", fila: todas }] });
     }
     H.iniciarSessao({ modo, blocos: sel.map(x => ({ materia: x.materia, modulos: x.modulos, minutos: modo === "tempo" ? x.v : null, qtd: modo === "quantidade" ? x.v : null })) });
   }

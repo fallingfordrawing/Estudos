@@ -278,10 +278,14 @@ async function viewMulti(ids, modo) {
 /* ================= início ================= */
 const isIOS = () => /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 const standalone = () => navigator.standalone === true || matchMedia("(display-mode: standalone)").matches;
-function banners() {
+function banners(o = {}) {
   let h = "";
   if (UPD) h += `<div class="banner"><b>Atualização do aplicativo disponível${UPD.versao ? ` (versão ${esc(UPD.versao)})` : ""}.</b>${UPD.notas ? esc(UPD.notas) + " " : ""}Ela só entra quando você mandar. Seus dados não são apagados.<div class="hrow"><button id="updGo">Aplicar agora</button></div></div>`;
   if (isIOS() && !standalone()) h += `<div class="banner"><b>Instale na Tela de Início antes de importar.</b>No iPhone, o app instalado guarda os dados separados do Safari e fica protegido da limpeza automática do Safari (que apaga dados de sites sem uso por 7 dias). Toque em Compartilhar → “Adicionar à Tela de Início” e use sempre o ícone.</div>`;
+  return o.backup === false ? h : h + bannerBackup();
+}
+function bannerBackup() {
+  let h = "";
   const ult = PREF.get("ultimoBackup");
   const dias = ult ? Math.floor((Date.now() - new Date(ult).getTime()) / 86400000) : null;
   if (MATS.size && respostasDesdeBackup > 0 && (dias === null || dias >= 7)) h += `<div class="banner info"><b>Hora de fazer um backup.</b>${dias === null ? "Você ainda não fez nenhum backup." : `Último backup há ${dias} dias.`} ${plural(respostasDesdeBackup, "resposta nova", "respostas novas")} desde então. O progresso fica só neste aparelho.<div class="hrow"><button class="pri" id="bkGo">Fazer backup agora</button></div></div>`;
@@ -537,7 +541,7 @@ function setPref(k, v) { PREF.set(k, v); DB.setMeta(k, v).catch(() => {}); if (k
 /* ---- ligação com os módulos da 4.4 (início, plano, quiz) ---- */
 const H = {
   $, esc, fmt, MATS, PREF, G2N, FS: FS_OPCOES, get ACTIVE() { return ACTIVE; },
-  go: r => go(r), banners: () => banners(), bindBanners: () => bindBanners(), setPref, aviso: h => aviso(h),
+  go: r => go(r), banners: o => banners(o), bannerBackup: () => bannerBackup(), bindBanners: () => bindBanners(), setPref, aviso: h => aviso(h),
   limite: () => { const d = diaDeISO(PREF.get("pref:prova") || ""); return d == null ? null : d - 1; }, // véspera da prova
   nMateriasG2: () => [...G2N.values()].filter(n => n > 0).length || 1,
   respostaGravada: () => { respostasDesdeBackup++; DB.setMeta("respostasDesdeBackup", respostasDesdeBackup).catch(() => {}); },

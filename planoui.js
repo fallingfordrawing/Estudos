@@ -6,9 +6,9 @@ import { today } from "./srs.js";
 export const diaDeISO = iso => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso || ""); return m ? Math.floor(Date.UTC(+m[1], +m[2] - 1, +m[3]) / 86400000) : null; };
 export const isoDeDia = d => new Date(d * 86400000).toISOString().slice(0, 10);
 const num = (v, min, max, d) => { const n = Math.round(Number(v)); return Number.isFinite(n) && n >= min && n <= max ? n : d; };
-export const PRECISAO = { exata: "Data exata", semana: "Esta semana", passada: "Semana passada", "": "Não sei" };
-/** Data aproximada: "esta semana" = 3 dias atrás (recente); "semana passada" = 10 dias atrás (não é mais recente). */
-export const teoriaDe = (precisao, iso, hoje = today()) => precisao === "exata" ? diaDeISO(iso) : precisao === "semana" ? hoje - 3 : precisao === "passada" ? hoje - 10 : null;
+export const PRECISAO = { hoje: "Hoje", ontem: "Ontem", exata: "Escolher data", "": "Data desconhecida" };
+/** Data desconhecida (ou "Escolher data" sem data) = null: nenhuma recência é atribuída automaticamente. */
+export const teoriaDe = (precisao, iso, hoje = today()) => precisao === "hoje" ? hoje : precisao === "ontem" ? hoje - 1 : precisao === "exata" ? diaDeISO(iso) : null;
 
 export async function viewPlano(H) {
   const { $, esc, MATS, PREF } = H, hoje = today();
@@ -19,11 +19,11 @@ export async function viewPlano(H) {
     <label class="pl">Data da prova<span><input id="pProva" type="date" value="${esc(prova)}"></span></label>
     <p class="hint">${dias != null && dias >= 0 ? "A data da prova ajusta o ritmo do planejamento." : "Sem a data da prova, o planejamento usa o ritmo normal."} Tudo fica só neste aparelho.</p></div>
   <div class="box"><h2>Minutos por matéria</h2><p class="hint">Usados quando você começa uma sessão por tempo. Padrão: 15 min.</p>${[...MATS.values()].map(M => `<label class="pl">${esc(M.nome)}<span><input class="pMin" data-m="${esc(M.id)}" type="number" inputmode="numeric" min="5" max="180" step="5" value="${num(PREF.get("pref:min:" + M.id), 5, 180, 15)}"> min</span></label>`).join("")}</div>
-  <div class="box"><h2>Quando estudei a teoria</h2><p class="hint">Marque o módulo que você estudou na apostila. Módulos estudados nos últimos 7 dias entram primeiro no planejamento. Se não souber, deixe “Não sei”: o módulo não é tratado como recente.</p>`;
+  <div class="box"><h2>Quando estudei a teoria</h2><p class="hint">Marque o módulo que você estudou na apostila. Módulos estudados nos últimos 7 dias entram primeiro no planejamento. Com “Data desconhecida”, o módulo não é tratado como recente.</p>`;
   for (const M of MATS.values()) {
     if (!(M.modulos || []).length) continue;
     h += `<details><summary>${esc(M.nome)}</summary>${M.modulos.map(Mo => {
-      const k = M.id + ":" + Mo.id, r = E.get(k) || {}, p = r.teoria == null ? "" : (r.precisao || "exata");
+      const k = M.id + ":" + Mo.id, r = E.get(k) || {}, p = r.teoria == null ? "" : r.teoria === today() ? "hoje" : r.teoria === today() - 1 ? "ontem" : "exata";
       return `<div class="pt2" data-k="${esc(k)}"><b>Módulo ${esc(Mo.id)} · ${esc(Mo.nome)}</b><div class="pt2r"><select class="pSel" aria-label="Quando estudei o módulo ${esc(Mo.id)}">${Object.entries(PRECISAO).map(([v, n]) => `<option value="${v}" ${p === v ? "selected" : ""}>${n}</option>`).join("")}</select><input class="pData" type="date" value="${r.teoria != null && p === "exata" ? isoDeDia(r.teoria) : ""}" ${p === "exata" ? "" : "hidden"} aria-label="Data de estudo do módulo ${esc(Mo.id)}"></div></div>`;
     }).join("")}</details>`;
   }
@@ -35,7 +35,7 @@ export async function viewPlano(H) {
     const k = box.dataset.k, sel = box.querySelector(".pSel"), dt = box.querySelector(".pData");
     const salvar = async () => {
       const p = sel.value; dt.hidden = p !== "exata"; const teoria = teoriaDe(p, dt.value);
-      try { const ant = (await DB.get("estudos", k)) || {}; await DB.run(["estudos"], t => t.put("estudos", Object.assign({}, ant, { k, materia: k.slice(0, k.indexOf(":")), teoria, precisao: teoria == null ? null : p }))); } catch (e) { alert("Não consegui salvar: " + (e.message || e)); }
+      try { const ant = (await DB.get("estudos", k)) || {}; await DB.run(["estudos"], t => t.put("estudos", Object.assign({}, ant, { k, materia: k.slice(0, k.indexOf(":")), teoria, precisao: teoria == null ? null : "exata" }))); } catch (e) { alert("Não consegui salvar: " + (e.message || e)); }
     };
     sel.onchange = salvar; dt.onchange = salvar;
   });

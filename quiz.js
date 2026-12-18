@@ -240,10 +240,16 @@ export function criarQuiz(H) {
     const minSess = Math.round(s.totalMs / 60000), n = s.feitas.length, rep = s.feitas.filter(x => x.r === "erro" || x.r === "chute"), meta = pref("pref:meta", SS.PADRAO_META), bateu = dia.minutos >= meta;
     $("qSc").hidden = true; $("qFix").hidden = true; $("qOv").hidden = true; $("qFim").hidden = false; $("qTimer").hidden = true; $("qBar").style.width = "100%";
     const plural = (k, a, b) => `${k} ${k === 1 ? a : b}`;
+    const fe = new Set(s.feitas.map(x => x.u)), sobra = !(s.cfg.ordenado) || s.cfg.blocos[0].fila.some(i => !fe.has(i.u));
     $("qFim").innerHTML = `<div class="qfimc"><h2>${bateu ? "Meta do dia concluída. Parabéns!" : "Bom trabalho!"}</h2><p class="qhoje">Hoje: ${dia.minutos} min, ${plural(dia.materias, "matéria", "matérias")}</p><p>Nesta sessão: ${plural(n, "questão", "questões")}${minSess ? ` em ${minSess} min` : ""}.</p>
-      <div class="qfb"><button class="qprim" id="fEnc">Encerrar por hoje</button>${s.modo === "repescagem" ? "" : `<button id="fCont">Continuar estudando</button>`}${rep.length && s.modo !== "repescagem" ? `<button id="fRep">Repescagem opcional (${rep.length})<small>não altera sua agenda</small></button>` : ""}</div></div>`;
+      <div class="qfb"><button class="qprim" id="fEnc">Encerrar por hoje</button>${s.modo === "repescagem" || !sobra ? "" : `<button id="fCont">${s.modo === "tempo" ? `Mais ${SS.EXTRA_MIN} minutos (opcional)<small>não muda sua meta do dia</small>` : "Continuar estudando"}</button>`}${rep.length && s.modo !== "repescagem" ? `<button id="fRep">Repescagem opcional (${rep.length})<small>não altera sua agenda</small></button>` : ""}</div></div>`;
     $("fEnc").onclick = () => { fechar(); H.sair(); };
-    if ($("fCont")) $("fCont").onclick = () => { const cfg = s.cfg; if (cfg.modo === "livre") cfg.blocos[0].fila = SS.embaralharDet(cfg.blocos[0].fila, Date.now()); fechar(); iniciar(cfg); };
+    if ($("fCont")) $("fCont").onclick = () => {
+      let cfg = s.cfg;
+      if (cfg.modo === "livre") cfg = cfg.ordenado ? Object.assign({}, cfg, { blocos: [{ materia: "*", fila: cfg.blocos[0].fila.filter(i => !fe.has(i.u)) }] }) : Object.assign({}, cfg, { blocos: [{ materia: "*", fila: SS.embaralharDet(cfg.blocos[0].fila, Date.now()) }] });
+      else if (cfg.modo === "tempo") cfg = Object.assign({}, cfg, { extra: true, blocos: SS.blocosExtra(cfg.blocos) });
+      fechar(); iniciar(cfg);
+    };
     if ($("fRep")) $("fRep").onclick = () => { const fila = rep.map(x => ({ u: x.u, k: x.k, pool: "man", tipo: "livre" })); fechar(); iniciar({ modo: "repescagem", blocos: [{ materia: "*", fila: SS.embaralharDet(fila, Date.now()) }] }); };
     H.sessaoEncerrada();
   }
