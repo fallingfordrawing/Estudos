@@ -6,6 +6,7 @@ import * as SS from "./sessao.js";
 import { criarQuiz, FS_OPCOES } from "./quiz.js";
 import { viewInicio } from "./inicio.js";
 import { viewPlano, ajustesHTML, bindAjustes, diaDeISO } from "./planoui.js";
+import * as EU from "./estatui.js";
 
 export const APP_VERSION = "1.2.0-dev";
 const $ = id => document.getElementById(id);
@@ -316,9 +317,11 @@ async function viewStats() {
   piores.sort((a, b) => b[1][4] - a[1][4] || a[1][3] - b[1][3]);
   const top = piores.slice(0, 15);
   const txt = top.length ? await DB.getMany("lacunas", top.map(x => x[0])) : [];
-  $("view").innerHTML = `<div class="box"><h2>Por matéria</h2><table class="rep"><tr><th>Matéria</th><th class="n">Lacunas</th><th class="n">Vistas</th><th class="n">Dominadas</th><th class="n">Acerto</th><th class="n">Hoje</th></tr>${rows}</table><p class="hint">Acerto = acertos ÷ (acertos + erros) de todas as respostas registradas.</p></div>
+  let novo = ""; let DD = null; try { DD = await EU.carregar(H); novo = await EU.viewEstat(H, DD); } catch (e) { novo = `<div class="box"><p>Não foi possível calcular as estatísticas novas.</p></div>`; }
+  $("view").innerHTML = novo + `<div class="box"><h2>Sistema anterior (somente leitura)</h2><div class="cards">${[...MATS.values()].map(M => { const a = aggU(ACTIVE.get(M.id) || []); return `<p><b>${esc(M.nome)}</b><br>${a.n} lacunas · ${a.seen} vistas · ${a.dom} dominadas · acerto ${a.pct === null ? "–" : a.pct + "%"}</p>`; }).join("")}</div></div><div class="box" hidden><table class="rep"><tr><th>Matéria</th><th class="n">Lacunas</th><th class="n">Vistas</th><th class="n">Dominadas</th><th class="n">Acerto</th><th class="n">Hoje</th></tr>${rows}</table><p class="hint">Acerto = acertos ÷ (acertos + erros) de todas as respostas registradas.</p></div>
   <div class="box"><h2>Revisões dos próximos dias</h2>${atras ? `<p>${plural(atras, "revisão atrasada", "revisões atrasadas")} (somadas em “hoje”).</p>` : ""}<div class="bars">${fut.map((n, k) => `<div><span>${k === 0 ? "hoje" : k === 1 ? "amanhã" : diaBR(t + k)}</span><i style="width:${n / mx * 100}%"></i><b>${n + (k === 0 ? atras : 0)}</b></div>`).join("")}</div></div>
   <div class="box"><h2>Lacunas que você mais erra</h2>${top.length ? `<div class="list">${top.map((x, i) => { const L = txt[i]; return `<p><b class="er">${x[1][4]} ${x[1][4] === 1 ? "erro" : "erros"}</b> · ${x[1][3]} acertos · ${esc((MATS.get(x[0].split(":")[0]) || {}).nome)}<br>${L ? esc(L.enunciado.replace(/___/g, "____").slice(0, 180)) : esc(x[0])}</p>`; }).join("")}</div>` : `<p>Nenhum erro registrado.</p>`}</div>`;
+  if (DD) EU.ligar(H, DD);
 }
 
 /* ================= gerenciamento ================= */
@@ -558,7 +561,7 @@ async function go(r) {
   route = r; window.scrollTo(0, 0);
   document.querySelectorAll(".tabs button").forEach(b => b.classList.toggle("on", b.dataset.v === (r.v === "mat" || r.v === "multi" ? "home" : r.v)));
   try {
-    if (r.v === "home") await viewHome(); else if (r.v === "plano") { SESSION = null; setTop("Plano", false); await viewPlano(H); } else if (r.v === "mat") await viewMateria(r.m); else if (r.v === "multi") await viewMulti(r.ids, r.modo);
+    if (r.v === "home") await viewHome(); else if (r.v === "plano") { SESSION = null; setTop("Plano", false); await viewPlano(H); try { await EU.planoCobertura(H); } catch (e) {} } else if (r.v === "mat") await viewMateria(r.m); else if (r.v === "multi") await viewMulti(r.ids, r.modo);
     else if (r.v === "stats") await viewStats(); else if (r.v === "manage") await viewManage(r.open);
   } catch (e) { $("view").innerHTML = `<div class="banner err"><b>Erro ao abrir esta tela.</b>${esc(e && e.message || e)}</div>`; console.error(e); }
   if (route === r) window.scrollTo(0, 0);

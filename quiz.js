@@ -7,7 +7,7 @@ import { today } from "./srs.js";
 const LETRAS = "ABCDE";
 export const AUTO_OPCOES = [0, 5, 8, 12];          // avanço automático (s) após acerto; 0 = desligado (padrão)
 export const FS_OPCOES = [0.9, 1, 1.15, 1.3];      // tamanho da letra
-export const TIPOS_PROBLEMA = [["ambiguidade", "Mais de uma resposta possível"], ["erro", "Erro na questão"], ["divergencia", "Diverge da apostila"], ["redundancia", "Repetida"], ["pista", "Entrega a resposta"], ["explicacao", "Explicação fraca"], ["outro", "Outro"]];
+export const TIPOS_PROBLEMA = [["ambiguidade", "Mais de uma resposta possível"], ["erro", "Erro na questão"], ["divergencia", "Diverge da apostila"], ["redundancia", "Repetida"], ["pista", "Entrega a resposta"], ["explicacao", "Explicação fraca"], ["confundi", "Confundi com outro conceito"], ["duas", "As duas alternativas parecem corretas"], ["nao-entendi", "Ainda não entendi a explicação"], ["certeza", "Eu tinha certeza da resposta errada"], ["outro", "Outro"]];
 
 /** Compara duas alternativas: destaca as palavras diferentes só quando é confiável e útil (≥ 60% em comum e ≤ 6 palavras de diferença de cada lado). */
 export function compararAlternativas(a, b, esc) {

@@ -92,3 +92,29 @@ export function cobertura(nucleos, mem, hoje) {
 }
 /** Matérias sem revisão inteligente na janela (falta de oportunidade, nunca dificuldade). */
 export const semRevisao = (rows, materias, j) => materias.filter(m => !rows.some(r => REG(r.md) && dentro(r, j) && r.u.startsWith(m + ":")));
+
+/** Sinalizações: "pessoal" = dificuldade de quem estuda; "analise" = precisa ser examinada (não presume defeito da atividade). */
+export const GRUPO = { confundi: "pessoal", certeza: "pessoal", duas: "analise", "nao-entendi": "analise", ambiguidade: "analise", erro: "analise", divergencia: "analise", redundancia: "analise", pista: "analise", explicacao: "analise", outro: "analise" };
+
+/** Relatório compacto para o Claude (tj-relatorio v1): sem enunciados nem alternativas; só ids, contagens e indícios. */
+export function relatorio(rows, lac, sinal, marcadas, hoje, dias = 28, agora = new Date().toISOString()) {
+  const j = janela(hoje, dias), W = rows.filter(r => REG(r.md) && dentro(r, j)), por = new Map();
+  for (const r of W) { const l = lac.get(r.u); if (!l) continue; const id = r.u.split(":")[0] + ":" + l.mod; if (!por.has(id)) por.set(id, []); por.get(id).push(r); }
+  const modulos = [];
+  for (const [id, L] of por) {
+    const [materia, modulo] = [id.slice(0, id.indexOf(":")), id.slice(id.indexOf(":") + 1)], s = resumo(L), ind = new Set(), dif = [];
+    for (const k of new Set(L.map(r => r.k))) for (const x of indicios(L.filter(r => r.k === k))) ind.add(x);
+    const pu = new Map(); for (const r of L) { if (!pu.has(r.u)) pu.set(r.u, []); pu.get(r.u).push(r); }
+    for (const [u, X] of pu) {
+      const er = X.filter(r => classe(r) === "erro"), dv = X.filter(r => classe(r) === "duvida").length, ch = X.filter(r => classe(r) === "chute").length, dd = new Set(er.map(r => r.d)).size;
+      if (dd < 2 && dv + ch < 2) continue;
+      const cont = {}; for (const r of er) if (r.a) cont[r.a] = (cont[r.a] || 0) + 1;
+      const rep = Object.entries(cont).sort((a, b) => b[1] - a[1])[0];
+      const o = { u, erros: er.length, dias: dd, duvidas: dv, chutes: ch }; if (rep && rep[1] >= 2) o.altRep = rep[0]; dif.push(o);
+    }
+    modulos.push({ materia, modulo, resp: s.resp, dias: s.dias, normais: s.normais, duvidas: s.duvidas, chutes: s.chutes, erros: s.erros, indicios: [...ind], dificuldades: dif.sort((a, b) => b.erros - a.erros).slice(0, 10) });
+  }
+  return { formato: "tj-relatorio", versaoFormato: 1, geradoEm: agora, periodo: { de: String(j.de), ate: String(j.ate) },
+    modulos: modulos.sort((a, b) => (a.materia + a.modulo < b.materia + b.modulo ? -1 : 1)),
+    sinalizacoes: sinal.filter(x => x.dia >= j.de).map(x => ({ u: x.u, tipo: x.tipo, grupo: GRUPO[x.tipo] || "analise", nota: (x.nota || "").slice(0, 200), dia: x.dia })), marcadas: marcadas.slice(0, 200), reforcos: [] };
+}
