@@ -18,7 +18,7 @@ export const PADRAO = Object.freeze({
   pisoNovasRecentes: 0.35,                             // reserva flexível às novas da semana (sobra redistribuída)
   fracCobertura: 0.3,                                  // parte das novas reservada a núcleos antigos nunca vistos
   fimNovasAntes: 14, pNova: 0.3, adiantarDias: 2, tamRef: 0,
-  fracNovasMedia: 0.1,                                 // parte das novas reservada à relevância média (aprovado: 10%), medida na semana
+  fracNovasMedia: 0.2,                                 // parte das novas reservada à relevância média (aprovado: 20%), medida na semana
   novasFolgaReta: true,                                // reta final: sobra de tempo também para novas de relevância alta (aprovado)
   diasConsolidacao: 1                                  // na véspera: nenhuma nova, só consolidação
 });
