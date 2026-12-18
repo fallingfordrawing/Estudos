@@ -3,7 +3,7 @@ import * as DB from "./db.js";
 import * as S from "./srs.js";
 import * as X from "./data.js";
 
-export const APP_VERSION = "1.1.1";
+export const APP_VERSION = "1.1.2-esq2";
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const fmt = s => esc(s).replace(/\*\*(.+?)\*\*/g, "<mark>$1</mark>").replace(/\n/g, "<br>");
@@ -35,7 +35,9 @@ function derive(M) {
   return M;
 }
 async function loadAll() {
-  const [mats, prog, keys, meta] = await Promise.all([DB.getAll("materias"), DB.getAll("progresso"), DB.getAllKeys("lacunas"), DB.getAll("meta")]);
+  const [mats, prog, keys0, meta, g2] = await Promise.all([DB.getAll("materias"), DB.getAll("progresso"), DB.getAllKeys("lacunas"), DB.getAll("meta"), DB.getAllKeys("lacunas", "geracao", 2)]);
+  // VERSÃO DE REVERSÃO (esquema 2): as atividades da geração 2 e os dados do sistema novo ficam guardados, intocados, mas fora desta versão
+  const g2s = new Set(g2); const keys = keys0.filter(u => !g2s.has(u));
   MATS.clear(); mats.sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR")).forEach(m => MATS.set(m.id, derive(m)));
   PR.clear(); prog.forEach(r => PR.set(r.uid, [r.s, r.p, r.due, r.ok, r.err]));
   for (const [u, v] of pendentes) PR.set(u, v);
@@ -46,7 +48,7 @@ async function loadAll() {
 }
 async function cardsOf(m) {
   if (CARDS.has(m)) return CARDS.get(m);
-  const M = MATS.get(m); const L = await DB.getAll("lacunas", "materia", m);
+  const M = MATS.get(m); const L = (await DB.getAll("lacunas", "materia", m)).filter(l => l.geracao !== 2);
   const artOrd = new Map(M._artOrd.map((a, i) => [a.id, i]));
   const D = L.map(l => {
     const d = { uid: l.uid, m, id: l.id, t: l.assunto, ar: l.artigo, ref: l.ref, k: l.tipo, s: l.enunciado, a: l.resposta, o: l.opcoes, w: l.explicacao, img: l.imagem, ordem: l.ordem };
@@ -439,7 +441,7 @@ async function planLacunas(fs) {
   if ($("lacNo")) $("lacNo").onclick = () => out.innerHTML = "";
   if ($("lacGo")) $("lacGo").onclick = e => ocupado(e.target, async () => {
     let r = "";
-    for (const p of planos) { try { const x = await X.aplicarLacunas(p); r += `<p class="ok">${esc(p.arquivo)}: ${x.novas} novas, ${x.atualizadas} atualizadas, ${x.restauradas} restauradas, ${x.arquivadas} arquivadas${x.progressoAliases ? `, ${x.progressoAliases} progressos migrados de códigos antigos` : ""}${x.orfaosResolvidos ? `, ${x.orfaosResolvidos} registros órfãos reencontrados` : ""}${x.orfaosEmConflito ? `, <span class="er">${x.orfaosEmConflito} órfãos em conflito (resolva em Registros órfãos)</span>` : ""}.</p>`; } catch (e) { r += `<p class="er">${esc(p.arquivo)}: nada foi gravado — ${esc(e.message)}</p>`; } }
+    for (const p of planos) { try { if (p.v2) throw new Error("Esta versão de reversão (1.1.2) não importa arquivos do formato novo (versão 2). Nada foi gravado."); const x = await X.aplicarLacunas(p); r += `<p class="ok">${esc(p.arquivo)}: ${x.novas} novas, ${x.atualizadas} atualizadas, ${x.restauradas} restauradas, ${x.arquivadas} arquivadas${x.progressoAliases ? `, ${x.progressoAliases} progressos migrados de códigos antigos` : ""}${x.orfaosResolvidos ? `, ${x.orfaosResolvidos} registros órfãos reencontrados` : ""}${x.orfaosEmConflito ? `, <span class="er">${x.orfaosEmConflito} órfãos em conflito (resolva em Registros órfãos)</span>` : ""}.</p>`; } catch (e) { r += `<p class="er">${esc(p.arquivo)}: nada foi gravado — ${esc(e.message)}</p>`; } }
     await loadAll(); pedirPersist(); out.innerHTML = r;
   });
 }

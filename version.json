@@ -1,1 +1,1 @@
-{"versao":"1.1.1","data":"2026-12-16","notas":"Correção: voltar a um ponto de recuperação agora repõe também os órfãos sem matéria; reassociar órfãos cria ponto de recuperação."}
+{"versao":"1.1.2-esq2","data":"2026-12-18","notas":"Versão de reversão: motor da 1.1.1 com o banco local do esquema 2. Guarda, sem usar, os dados do sistema novo (atividades novas, memória, respostas, metas). Para voltar ao sistema novo, publique a 1.2.x."}
