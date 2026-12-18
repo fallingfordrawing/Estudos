@@ -18,7 +18,7 @@ export const PADRAO = Object.freeze({
   pisoNovasRecentes: 0.35,                             // reserva flexível às novas da semana (sobra redistribuída)
   fracCobertura: 0.3,                                  // parte das novas reservada a núcleos antigos nunca vistos
   fimNovasAntes: 14, pNova: 0.3, adiantarDias: 2, tamRef: 0,
-  fracNovasMedia: 0,                                   // parte das novas reservada à relevância média quando ainda há alta
+  fracNovasMedia: 0.1,                                 // parte das novas reservada à relevância média (aprovado: 10%), medida na semana
   novasFolgaReta: true,                                // reta final: sobra de tempo também para novas de relevância alta (aprovado)
   diasConsolidacao: 1                                  // na véspera: nenhuma nova, só consolidação
 });
@@ -117,19 +117,22 @@ export function portaNovas(ctx, ativos, P, frac = P.fracCapacidade) {
   return { novasSemana, novasSessao: Math.round(novasSemana / Math.max(ctx.sessoesSemana, 1)), carga, cap };
 }
 
-// Reserva uma fração das posições para a relevância média, mantendo a ordem de cada grupo
-function intercalar(lista, frac) {
+// Reserva uma fração das novas para a relevância média, contada na semana (não só na sessão) e arredondada ao mais próximo:
+// com 10%, a 1ª nova de média entra por volta da 5ª nova da semana e depois a cada ~10. Sem alta disponível, a média segue normalmente.
+function intercalar(lista, frac, feitas = { alta: 0, media: 0 }) {
   const alta = lista.filter(x => relDe(x.n) === "alta"), media = lista.filter(x => relDe(x.n) === "media"), resto = lista.filter(x => relDe(x.n) === "baixa");
   const out = []; let a = 0, m = 0;
+  const tot0 = (feitas.alta || 0) + (feitas.media || 0), m0 = feitas.media || 0;
   while (a < alta.length || m < media.length) {
-    if (m < media.length && (a >= alta.length || m < frac * (out.length + 1))) out.push(media[m++]); else out.push(alta[a++]);
+    const vez = m0 + m + 1 <= Math.floor(frac * (tot0 + out.length + 1) + 0.5);
+    if (m < media.length && (a >= alta.length || vez)) out.push(media[m++]); else out.push(alta[a++]);
   }
   return out.concat(resto);
 }
 
 /**
  * Monta uma sessão de uma matéria.
- * ctx = { dia, minutos, segResp (percentil 75), segMedio (mediana; opcional), sessoesSemana, limite (véspera ou null), usoSemana: {rec, man, dif} (segundos nos últimos 6 dias),
+ * ctx = { dia, minutos, segResp (percentil 75), segMedio (mediana; opcional), sessoesSemana, novasSemana: {alta, media} (opcional), limite (véspera ou null), usoSemana: {rec, man, dif} (segundos nos últimos 6 dias),
  *         params, nucleos: [{k, rel, inc, incNat, mod, ordem, teoria, est, ultDia, dias7, tam, versoes: [{u, ultDia, ordem}], atu}] }
  * Devolve { itens: [{u, k, pool, tipo}], seg, porta, info }.
  */
@@ -172,7 +175,10 @@ export function planejarSessao(ctx) {
   for (const l of ["rec", "man", "dif", "gar", "adi"]) { c[l].sort(porPr); for (const x of c[l]) x.pool = l; }
   for (const x of c.novRec) x.pool = "rec"; for (const x of c.novCob) x.pool = "man";
   c.novRec.sort(porNova); c.novCob.sort(porNova);
-  if (P.fracNovasMedia > 0) { c.novRec = intercalar(c.novRec, P.fracNovasMedia); c.novCob = intercalar(c.novCob, P.fracNovasMedia); }
+  if (P.fracNovasMedia > 0) {
+    const fs = ctx.novasSemana || { alta: 0, media: 0 }; // novas já apresentadas na matéria nos últimos 6 dias
+    c.novRec = intercalar(c.novRec, P.fracNovasMedia, fs); c.novCob = intercalar(c.novCob, P.fracNovasMedia, fs);
+  }
   // quantas novas: porta (repartida entre recentes e cobertura) + piso para as da semana
   let nCob = Math.min(c.novCob.length, Math.ceil(porta.novasSessao * P.fracCobertura));
   let nRec = Math.min(c.novRec.length, porta.novasSessao - nCob);
