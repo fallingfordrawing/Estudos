@@ -511,7 +511,7 @@ async function buscar() {
 async function recInfo() {
   const el = $("recOut"); const L = await X.listarRecuperacao();
   el.innerHTML = L.length ? L.map(r => `<div class="cf"><b>${esc(dataBR(r.criadoEm))}</b> — ${esc(r.motivo)}<br><span class="hint">${r.escopo === "tudo" ? "tudo" : esc((r.materias || []).join(", "))} · ${r.soProgresso ? "só progresso" : r.n_lac + " lacunas"} · ${r.n_prog} progressos</span><div class="hrow"><button data-rn="${r.n}">Voltar a este ponto</button></div></div>`).join("") : "<p>Nenhum ponto ainda.</p>";
-  el.querySelectorAll("[data-rn]").forEach(b => b.onclick = () => ocupado(b, async () => { if (!confirm("Voltar a este ponto? O estado atual vira um novo ponto de recuperação.")) return; try { await X.restaurarPonto(+b.dataset.rn); await loadAll(); recInfo(); } catch (e) { erro(el, e); } }));
+  el.querySelectorAll("[data-rn]").forEach(b => b.onclick = () => ocupado(b, async () => { let av; try { av = await X.avaliarPonto(+b.dataset.rn); } catch (e) { return erro(el, e); } if (!confirm("Voltar a este ponto? O estado atual vira um novo ponto de recuperação." + (av.novos ? `\n\nAtenção: este ponto é anterior ao sistema novo. Voltar retira ${av.novos} registro(s) do sistema novo (memória, respostas, datas de estudo, marcadas ou sinalizações), que ficam guardados no novo ponto e voltam se você desfizer.` : ""))) return; try { await X.restaurarPonto(+b.dataset.rn, { substituirNovos: !!av.novos }); await loadAll(); recInfo(); } catch (e) { erro(el, e); } }));
 }
 async function integ() {
   const el = $("intOut"); const r = await X.verificarIntegridade(); const c = r.contagem;

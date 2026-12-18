@@ -14,11 +14,12 @@ const STORES_V1 = {
   meta: { keyPath: "k" },
 };
 // Esquema 2 (Etapa 4.2, app 1.2.0): só ACRESCENTA stores (sistema novo de memória). Nada antigo é apagado, reescrito ou estimado.
-//   memoria: k = uid ou "materia#nucleo" (a 4.3 decide); respostas: log {u,t,n,c,ms,a,md,s}; estudos: k = "materia:modulo";
-//   marcadas: uid; sinalizacoes: {u, tipo, nota, dia}. Índice "geracao" em lacunas/arquivadas (só as da geração 2 entram nele).
+//   memoria: k = uid ou "materia#nucleo" (a 4.3 decide), sempre com `materia`; respostas: log de cada resposta (contrato no
+//   MANUAL_TECNICO §2: u, k, t, d, r, c, n, ms, msc, a, md, s); estudos: k = "materia:modulo"; marcadas: uid; sinalizacoes: {u, tipo, nota, dia}.
+//   Índices "geracao" e "nucleo" em lacunas/arquivadas (só entram nelas as atividades que têm o campo).
 const STORES_V2 = {
   memoria: { keyPath: "k", idx: ["materia"] },
-  respostas: { keyPath: "n", auto: true, idx: ["u", "t"] },
+  respostas: { keyPath: "n", auto: true, idx: ["u", "t", "k"] },
   estudos: { keyPath: "k", idx: ["materia"] },
   marcadas: { keyPath: "uid", idx: ["materia"] },
   sinalizacoes: { keyPath: "n", auto: true, idx: ["u"] },
@@ -41,7 +42,7 @@ export function open() {
       if (ev.oldVersion < 2) {
         criar(db, STORES_V2);
         const t = rq.transaction;
-        for (const st of ["lacunas", "arquivadas"]) t.objectStore(st).createIndex("geracao", "geracao");
+        for (const st of ["lacunas", "arquivadas"]) { t.objectStore(st).createIndex("geracao", "geracao"); t.objectStore(st).createIndex("nucleo", "nucleo"); }
         // gancho só para testes automáticos de falha na migração (nunca definido no uso normal)
         if (globalThis.__TJ_FAIL_UPGRADE) { try { t.abort(); } catch (_) {} }
       }
