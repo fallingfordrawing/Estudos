@@ -2,6 +2,10 @@
 import * as DB from "./db.js";
 import * as S from "./srs.js";
 import * as X from "./data.js";
+import * as SS from "./sessao.js";
+import { criarQuiz, FS_OPCOES } from "./quiz.js";
+import { viewInicio } from "./inicio.js";
+import { viewPlano, ajustesHTML, bindAjustes, diaDeISO } from "./planoui.js";
 
 export const APP_VERSION = "1.2.0-dev";
 const $ = id => document.getElementById(id);
@@ -17,6 +21,7 @@ const PR = new Map();     // uid -> [s,p,due,ok,err]
 let ACTIVE = new Map();   // matéria -> Set de uids ativos
 const CARDS = new Map();  // matéria -> lista de cartões (carregada sob demanda)
 const PREF = new Map();
+const G2N = new Map();    // matéria -> nº de atividades da geração 2 (sistema novo)
 let route = { v: "home" };
 let SESSION = null;
 let pendentes = new Map(); // respostas que ainda não conseguiram ser gravadas
@@ -36,7 +41,8 @@ function derive(M) {
 }
 async function loadAll() {
   const [mats, prog, keys0, meta, g2] = await Promise.all([DB.getAll("materias"), DB.getAll("progresso"), DB.getAllKeys("lacunas"), DB.getAll("meta"), DB.getAllKeys("lacunas", "geracao", 2)]);
-  // 1.2.0-dev (Etapa 4.2): atividades da geração 2 ainda não entram no estudo (a resolução delas chega na 4.4)
+  // 1.2.0-dev: as atividades da geração 2 (sistema novo) não entram nos mapas do sistema anterior; a resolução delas é do quiz.js (4.4)
+  G2N.clear(); g2.forEach(u => { const m = u.slice(0, u.indexOf(":")); G2N.set(m, (G2N.get(m) || 0) + 1); });
   const G2 = new Set(g2); const keys = G2.size ? keys0.filter(u => !G2.has(u)) : keys0;
   MATS.clear(); mats.sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR")).forEach(m => MATS.set(m.id, derive(m)));
   PR.clear(); prog.forEach(r => PR.set(r.uid, [r.s, r.p, r.due, r.ok, r.err]));
@@ -127,17 +133,17 @@ function makeSession(ctx) {
     if (st.i >= st.Q.length) { end(); return; }
     const d = st.Q[st.i]; label(d);
     $("count").textContent = (st.retry ? "Repescagem · " : "") + `Lacuna ${st.i + 1} de ${st.Q.length}` + (st.rest.length ? ` · rodada ${st.roundN}` : "");
-    const s = PR.get(d.uid); const lvl = st.retry ? "Repescagem: não muda a agenda." : !s ? "Primeira vez." : s[0] === "d" ? "Já dominada." : `Revisão ${Math.min(s[1] + 1, 4)} de 4.`;
+    const lvl = "Treino livre: não muda a agenda.";
     const two = d.s.split("___").length > 2;
     $("body").innerHTML = `${artLabel(d)}${pic(d)}<p class="q">${clozeHTML(d)}</p><p class="hintline">${two ? "Escolha o par que completa as duas lacunas, na ordem." : "Escolha a opção que completa a frase."} ${lvl}</p>`;
     const opts = S.shuffle([d.a].concat(d.o)); $("bank").innerHTML = opts.map((o, n) => `<button data-o="${esc(o)}"><b>${n + 1}.</b> ${optHTML(o)}</button>`).join(""); $("bank").hidden = false;
-    $("bank").querySelectorAll("button").forEach(b => b.onclick = () => pick(b.dataset.o));
+    $("bank").querySelectorAll("button").forEach(b => b.onclick = () => pick(b.dataset.o)); st.t0 = Date.now();
   };
   const pick = o => {
     if (st.done || st.i >= st.Q.length) return; st.done = true; const d = st.Q[st.i], good = o === d.a; const s = PR.get(d.uid);
-    const r = S.answer(s, good, st.mode, st.retry);
+    const r = { agenda: "Treino livre: sua agenda não muda." };
     if (good) { st.hit++; st.streak++; st.best = Math.max(st.best, st.streak); } else { st.streak = 0; st.missed.push(d); }
-    if (r.mudou) gravar(d, r.novo);
+    registrarLivre(d, good, Date.now() - (st.t0 || Date.now()));
     $("bank").querySelectorAll("button").forEach(b => { b.disabled = true; if (b.dataset.o === d.a) b.classList.add("right"); else if (b.dataset.o === o) b.classList.add("wrong"); });
     $("body").innerHTML = `${artLabel(d)}${pic(d)}<p class="q">${clozeHTML(d, d.a, "good")}</p>` + (good ? "" : `<p class="hintline">Você marcou: <b>${parts(o).map(esc).join(" / ")}</b></p>`);
     $("v").textContent = good ? (st.streak >= 5 && st.streak % 5 === 0 ? `Acertou. ${st.streak} seguidas!` : "Acertou.") : "Errou."; $("v").className = "verdict " + (good ? "good" : "bad"); $("why").innerHTML = fmt(d.w);
@@ -152,7 +158,7 @@ function makeSession(ctx) {
     $("tTema").textContent = st.retry ? "Fim da repescagem" : "Fim da rodada"; $("tKind").textContent = ""; $("count").textContent = `${st.Q.length} de ${st.Q.length}`; $("meter").style.width = "100%"; $("bank").hidden = true;
     const btns = []; if (st.missed.length) btns.push(`<button id="eRetry">Refazer as ${st.missed.length} que errei</button>`);
     if (st.rest.length) btns.push(`<button class="main" id="eNext">Próxima rodada (faltam ${st.rest.length})</button>`);
-    $("body").innerHTML = `<div class="sum"><p class="big">${pct}%</p><p class="q">${st.hit} de ${st.Q.length} certas${st.best >= 3 ? ` · melhor sequência: ${st.best}` : ""}.</p>${rows ? `<p class="why" style="margin-top:14px">${st.retry ? "Ainda errou (já estão marcadas para amanhã):" : "Onde você errou (já agendado para amanhã):"}</p>${rows}` : `<p class="why" style="margin-top:14px">Nenhum erro nesta rodada.</p>`}${btns.length ? `<div class="endb">${btns.join("")}</div>` : ""}</div>`;
+    $("body").innerHTML = `<div class="sum"><p class="big">${st.hit}/${st.Q.length}</p><p class="q">${st.hit} de ${st.Q.length} certas${st.best >= 3 ? ` · melhor sequência: ${st.best}` : ""}.</p>${rows ? `<p class="why" style="margin-top:14px">${st.retry ? "Ainda errou (já estão marcadas para amanhã):" : "Onde você errou (já agendado para amanhã):"}</p>${rows}` : `<p class="why" style="margin-top:14px">Nenhum erro nesta rodada.</p>`}${btns.length ? `<div class="endb">${btns.join("")}</div>` : ""}</div>`;
     if ($("eRetry")) $("eRetry").onclick = () => { const L = S.shuffle(st.missed.slice()); const keep = st.rest; st.retry = true; clearTimeout(st.atmr); st.Q = L; st.rest = keep; st.i = 0; st.hit = 0; st.missed = []; st.streak = 0; show(); };
     if ($("eNext")) $("eNext").onclick = () => { st.retry = false; st.roundN++; const t = S.today(); const L = st.mode === "rev" ? st.rest.filter(d => { const s = PR.get(d.uid); return s && s[0] === "c" && s[2] <= t; }) : st.mode === "new" ? st.rest.filter(d => !PR.get(d.uid)) : st.rest; st.best = 0; begin(L); $("count").scrollIntoView({ behavior: "smooth", block: "start" }); };
   };
@@ -176,19 +182,12 @@ const STUDY_HTML = `
 <div class="bank" id="bank" hidden></div>
 <button class="nextbtn" id="bn" hidden>Continuar</button>
 <p class="keys">Atalhos: 1 a 4 escolhem a opção, Enter continua. Ao acertar, a próxima lacuna vem sozinha (toque em qualquer lugar para segurar).</p>
-<p class="foot">Como funciona: cada lacuna tem 4 opções, e as erradas são as pegadinhas da própria apostila. Errou, ela volta amanhã. Acertou, volta em 3 dias, depois em 7 e depois em 14; acertando nos 14 dias, fica dominada. No treino livre o acerto não muda a agenda (o erro volta amanhã). Na repescagem nada muda. Seu progresso fica salvo só neste aparelho: faça backups em Gerenciamento.</p>`;
-const STATS_HTML = `<div class="stats"><div class="stat due"><b id="sDue">0</b><span>lacunas para hoje</span></div><div class="stat"><b id="sNew">0</b><span>lacunas novas</span></div><div class="stat ok"><b id="sDom">0</b><span id="sDomL">dominadas</span></div></div><p class="next" id="sNext"></p>`;
-const MODES_HTML = `<div class="modes"><button id="mRev">Revisão de hoje<small>lacunas que vencem hoje</small></button><button id="mNew">Lacunas novas<small>as que você ainda não viu</small></button><button id="mFree">Treino livre<small>todas, embaralhadas</small></button></div>`;
-function fillStats(F, where) {
-  const t = S.today(); let due = 0, dom = 0, n1 = 0, n3 = 0, n7 = 0, n14 = 0;
-  F.forEach(d => { const s = PR.get(d.uid); if (!s) return; if (s[0] === "d") dom++; else { const k = s[2] - t; if (k <= 0) due++; else if (k === 1) n1++; else if (k <= 3) n3++; else if (k <= 7) n7++; else n14++; } });
-  $("sDue").textContent = due; $("sNew").textContent = F.filter(d => !PR.get(d.uid)).length; $("sDom").textContent = dom; $("sDomL").textContent = `dominadas de ${F.length}`;
-  const parts = []; if (n1) parts.push(`${n1} amanhã`); if (n3) parts.push(`${n3} em até 3 dias`); if (n7) parts.push(`${n7} em até 7 dias`); if (n14) parts.push(`${n14} em até 14 dias`);
-  $("sNext").textContent = (parts.length ? "Próximas revisões: " + parts.join(" · ") + "." : "Nenhuma revisão agendada para os próximos dias.") + (where ? " Filtro:" + where + "." : "");
-  $("mRev").querySelector("small").textContent = due ? `${due} vencendo hoje` : "nada vence hoje";
-}
-const statLine = a => `<span><b>${a.n}</b> ${a.n === 1 ? "lacuna" : "lacunas"}</span><span><b>${a.seen}</b> ${a.seen === 1 ? "vista" : "vistas"}</span><span class="${a.er ? "er" : ""}"><b>${a.er}</b> ${a.er === 1 ? "erro" : "erros"}</span><span>${a.pct === null ? "sem respostas" : `<b>${a.pct}%</b> de acerto`}</span>${a.due ? `<span><b>${a.due}</b> para hoje</span>` : ""}`;
-const bar = a => a.tot ? `<div class="mb"><i class="g" style="width:${a.ok / a.tot * 100}%"></i><i class="r" style="width:${a.er / a.tot * 100}%"></i></div>` : `<div class="mb"></div>`;
+<p class="foot">Treino livre do sistema anterior: as atividades antigas ficam pausadas. O que você faz aqui não altera memória, agenda nem progresso; as respostas só entram no registro de estudo.</p>`;
+const STATS_HTML = `<p class="next">Treino livre: o que você fizer aqui não altera sua memória, sua agenda nem seu progresso.</p>`;
+const MODES_HTML = `<div class="modes" style="grid-template-columns:1fr"><button id="mFree" class="on">Treino livre<small>todas, embaralhadas</small></button></div>`;
+function fillStats() {}
+const statLine = a => `<span><b>${a.n}</b> ${a.n === 1 ? "atividade" : "atividades"}</span>`;
+const bar = a => "";
 
 /* ================= tela de uma matéria ================= */
 async function viewMateria(m) {
@@ -196,6 +195,7 @@ async function viewMateria(m) {
   const D = await cardsOf(m);
   const F = { kind: "all", mod: "all", tema: "all", art: "all", part: "all" };
   const SEQ = !!M.ordemSequencial;
+  const agg = list => Object.assign(aggU(list.map(d => d.uid)), { er: 0, ok: 0, tot: 0, pct: null, due: 0 }); // treino livre: sem estatística de erros
   setTop(M.nome, true);
   $("view").innerHTML = `<div class="banner err" id="saveErr" hidden></div><div class="panel">${STATS_HTML}${MODES_HTML}</div><div class="panel"><div class="ph"><h2>Módulos</h2><span class="worst" id="worst" hidden></span></div><div class="mods" id="mods"></div></div>` + STUDY_HTML;
   const byKind = d => F.kind === "all" || d.k === F.kind;
@@ -206,8 +206,8 @@ async function viewMateria(m) {
   const drawKinds = () => { $("kinds").innerHTML = kinds.map(k => `<button class="${k[0] === F.kind ? "on" : ""}" data-k="${esc(k[0])}">${k[2] ? `<span class="dot" style="background:${esc(k[2])}"></span>` : ""}${esc(k[1])}</button>`).join(""); $("kinds").querySelectorAll("button").forEach(b => b.onclick = () => { F.kind = b.dataset.k; drawKinds(); refresh(); if (sess.st.mode) sess.start(sess.st.mode); }); };
   const partsHTML = ai => { const L = D.filter(d => d.ar === ai && byKind(d)); const ks = []; L.forEach(d => { if (!ks.includes(d.pk)) ks.push(d.pk); }); if (ks.length < 2) return "";
     const A = M._arts.get(ai);
-    return `<div class="parts"><p>Partes do ${esc(A.rotulo)}</p><button class="pt all ${F.part === "all" ? "on" : ""}" data-p="all">Artigo inteiro<small>${L.length} lacunas</small></button>` + ks.map(k => { const c = agg(L.filter(d => d.pk === k)); return `<button class="pt ${F.part === k ? "on" : ""}" data-p="${esc(k)}">${esc(k)}<small>${c.n} · <span class="${c.er ? "er" : ""}">${c.er} ${c.er === 1 ? "erro" : "erros"}</span>${c.due ? ` · ${c.due} hoje` : ""}</small></button>`; }).join("") + `</div>`; };
-  const auto = () => sess.start(dueList().length ? "rev" : (newList().length ? "new" : "free"));
+    return `<div class="parts"><p>Partes do ${esc(A.rotulo)}</p><button class="pt all ${F.part === "all" ? "on" : ""}" data-p="all">Artigo inteiro<small>${L.length} lacunas</small></button>` + ks.map(k => { const c = agg(L.filter(d => d.pk === k)); return `<button class="pt ${F.part === k ? "on" : ""}" data-p="${esc(k)}">${esc(k)}<small>${c.n}${c.due ? ` · ${c.due} hoje` : ""}</small></button>`; }).join("") + `</div>`; };
+  const auto = () => sess.start("free");
   const drawMods = () => {
     const all = agg(D.filter(byKind));
     let h = `<button class="mod ${F.mod === "all" ? "on" : ""}" data-m="all"><span class="mn">Todos os módulos</span><span class="ms">${statLine(all)}</span>${bar(all)}</button>`;
@@ -219,17 +219,17 @@ async function viewMateria(m) {
       if (Mo.id === F.mod) {
         const ts = M._assOrd.filter(T => T.modulo === Mo.id);
         h += `<div class="temas"><p>Matérias do ${esc("Módulo " + Mo.id)}</p><button class="tm ${F.tema === "all" ? "on" : ""}" data-t="all"><span>Todas as matérias do módulo</span><small>${a.n} lacunas</small></button>` +
-          ts.map(T => { const b = agg(D.filter(d => d.t === T.id && byKind(d))); if (!b.n) return ""; let x = `<button class="tm ${T.id === F.tema ? "on" : ""}" data-t="${esc(T.id)}"><span>${esc(T.nome)}</span><small>${b.n} ${b.n === 1 ? "lacuna" : "lacunas"} · <span class="${b.er ? "er" : ""}">${b.er} ${b.er === 1 ? "erro" : "erros"}</span>${b.pct === null ? "" : ` · ${b.pct}%`}</small></button>`;
+          ts.map(T => { const b = agg(D.filter(d => d.t === T.id && byKind(d))); if (!b.n) return ""; let x = `<button class="tm ${T.id === F.tema ? "on" : ""}" data-t="${esc(T.id)}"><span>${esc(T.nome)}</span><small>${b.n} ${b.n === 1 ? "lacuna" : "lacunas"}${b.pct === null ? "" : ` · ${b.pct}%`}</small></button>`;
             const artsOf = M._artOrd.filter(A => A.assunto === T.id);
             if (M._hasArt && T.id === F.tema && artsOf.length === 1) x += partsHTML(artsOf[0].id);
             if (M._hasArt && T.id === F.tema && artsOf.length > 1) {
-              x += `<div class="arts"><button class="ar ${F.art === "all" ? "on" : ""}" data-a="all"><span>Todos os artigos desta matéria</span><small>${b.n}</small></button>` + artsOf.map(A => { const c = agg(D.filter(d => d.ar === A.id && byKind(d))); if (!c.n) return ""; return `<button class="ar ${A.id === F.art ? "on" : ""}" data-a="${esc(A.id)}"><span><b>${esc(A.rotulo)}</b>${esc(A.titulo || "")}</span><small>${c.n} · <span class="${c.er ? "er" : ""}">${c.er} ${c.er === 1 ? "erro" : "erros"}</span>${c.due ? ` · ${c.due} hoje` : ""}</small></button>` + (A.id === F.art ? partsHTML(A.id) : ""); }).join("") + `</div>`;
+              x += `<div class="arts"><button class="ar ${F.art === "all" ? "on" : ""}" data-a="all"><span>Todos os artigos desta matéria</span><small>${b.n}</small></button>` + artsOf.map(A => { const c = agg(D.filter(d => d.ar === A.id && byKind(d))); if (!c.n) return ""; return `<button class="ar ${A.id === F.art ? "on" : ""}" data-a="${esc(A.id)}"><span><b>${esc(A.rotulo)}</b>${esc(A.titulo || "")}</span><small>${c.n}${c.due ? ` · ${c.due} hoje` : ""}</small></button>` + (A.id === F.art ? partsHTML(A.id) : ""); }).join("") + `</div>`;
             }
             return x; }).join("") + `</div>`;
       }
     });
     $("mods").innerHTML = h;
-    if (worst && worst.r > 0) { $("worst").hidden = false; $("worst").textContent = `Você mais erra: Módulo ${worst.m}`; } else $("worst").hidden = true;
+    $("worst").hidden = true;
     const jump = () => $("count").scrollIntoView({ behavior: "smooth", block: "start" });
     $("mods").querySelectorAll(".pt").forEach(b => b.onclick = () => { F.part = b.dataset.p; refresh(); auto(); jump(); });
     $("mods").querySelectorAll(".mod").forEach(b => b.onclick = () => { F.mod = b.dataset.m; F.tema = "all"; F.art = "all"; F.part = "all"; refresh(); auto(); });
@@ -244,11 +244,11 @@ async function viewMateria(m) {
     return Object.entries(byM).sort((a, b) => b[1].n - a[1].n).map(([mo, v]) => `<h3>${esc(modName(M, mo))}: ${v.n} ${v.n > 1 ? "erros" : "erro"}</h3><ul>` + Object.entries(v.t).sort((a, b) => b[1] - a[1]).map(([t, n]) => `<li>${esc((M._ass.get(t) || {}).nome)}: ${n}</li>`).join("") + `</ul>`).join(""); };
   const sess = SESSION = makeSession({
     key: m, multi: false, refresh, missedRows,
-    list: md => md === "rev" ? (SEQ ? dueList() : S.shuffle(dueList())) : md === "new" ? (SEQ ? newList() : S.interleave(newList())) : S.shuffle(D.filter(inF)),
+    list: md => S.shuffle(D.filter(inF)),
   });
   const goM = md => { sess.start(md); $("count").scrollIntoView({ behavior: "smooth", block: "start" }); };
-  $("mRev").onclick = () => goM("rev"); $("mNew").onclick = () => goM("new"); $("mFree").onclick = () => goM("free");
-  drawKinds(); refresh(); sess.start(dueList().length ? "rev" : "new");
+  $("mFree").onclick = () => goM("free");
+  drawKinds(); refresh(); sess.start("free");
 }
 
 /* ================= revisão de várias matérias ================= */
@@ -271,8 +271,8 @@ async function viewMulti(ids, modo) {
     return Object.entries(byM).sort((a, b) => b[1].n - a[1].n).map(([m, v]) => `<h3>${esc(MATS.get(m).nome)}: ${v.n} ${v.n > 1 ? "erros" : "erro"}</h3><ul>` + Object.entries(v.t).sort((a, b) => b[1] - a[1]).map(([t, n]) => `<li>${esc((MATS.get(m)._ass.get(t) || {}).nome)}: ${n}</li>`).join("") + `</ul>`).join(""); };
   const sess = SESSION = makeSession({ key: "multi", multi: true, refresh, missedRows, list: md => md === "free" ? S.shuffle(all.slice()) : rr(perMat(md)) });
   const goM = md => { sess.start(md); $("count").scrollIntoView({ behavior: "smooth", block: "start" }); };
-  $("mRev").onclick = () => goM("rev"); $("mNew").onclick = () => goM("new"); $("mFree").onclick = () => goM("free");
-  refresh(); sess.start(modo || (perMat("rev").some(l => l.length) ? "rev" : "new"));
+  $("mFree").onclick = () => goM("free");
+  refresh(); sess.start("free");
 }
 
 /* ================= início ================= */
@@ -291,28 +291,7 @@ function bindBanners() {
   if ($("updGo")) $("updGo").onclick = aplicarUpdate;
   if ($("bkGo")) $("bkGo").onclick = () => go({ v: "manage", open: "backup" });
 }
-function viewHome() {
-  SESSION = null; setTop("Estudos TJ-SP", false);
-  if (!MATS.size) {
-    $("view").innerHTML = banners() + `<div class="box"><h2>Bem-vindo</h2><p>Nenhuma matéria importada ainda. O aplicativo não traz as lacunas dentro dele: elas ficam nos arquivos do seu banco (um JSON por matéria), guardados no seu iCloud.</p><p><b>1.</b> Instale na Tela de Início (Compartilhar → Adicionar à Tela de Início) e abra pelo ícone.<br><b>2.</b> Em <b>Gerenciamento → Importar lacunas</b>, escolha os arquivos do banco.<br><b>3.</b> Depois importe seus históricos exportados dos artefatos.</p><div class="hrow"><button class="pri" id="goMan">Ir para Gerenciamento</button></div></div>`;
-    bindBanners(); $("goMan").onclick = () => go({ v: "manage", open: "lacunas" }); return;
-  }
-  const tot = aggU([...ACTIVE.values()].flatMap(s => [...s]));
-  let h = banners() + `<div class="panel"><div class="stats"><div class="stat due"><b>${tot.due}</b><span>para hoje</span></div><div class="stat"><b>${tot.novas}</b><span>novas</span></div><div class="stat ok"><b>${tot.dom}</b><span>dominadas de ${tot.n}</span></div></div>
-  <div class="modes" style="grid-template-columns:1fr 1fr"><button id="hAll">Revisão geral<small>${tot.due ? `${tot.due} vencem hoje, todas as matérias` : "nada vence hoje"}</small></button><button id="hPick">Escolher matérias<small>revisar várias juntas</small></button></div>
-  <div id="pickBox" hidden><div class="pick">${[...MATS.values()].map(M => `<label><input type="checkbox" value="${esc(M.id)}" checked> ${esc(M.nome)}</label>`).join("")}</div><div class="modes"><button data-md="rev">Revisão de hoje</button><button data-md="new">Lacunas novas</button><button data-md="free">Treino livre</button></div></div></div>
-  <div class="mats">`;
-  for (const M of MATS.values()) {
-    const a = aggU(ACTIVE.get(M.id) || []);
-    h += `<button class="mat" data-m="${esc(M.id)}"><span class="mn">${esc(M.nome)}<em class="${a.due ? "" : "zero"}">${a.due ? `${a.due} hoje` : "em dia"}</em></span><span class="ms"><span><b>${a.n}</b> lacunas</span><span><b>${a.novas}</b> novas</span><span><b>${a.dom}</b> dominadas</span><span class="${a.er ? "er" : ""}"><b>${a.er}</b> erros</span><span>${a.pct === null ? "sem respostas" : `<b>${a.pct}%</b> de acerto`}</span></span>${bar(a)}</button>`;
-  }
-  $("view").innerHTML = h + `</div>`;
-  bindBanners();
-  $("view").querySelectorAll(".mat").forEach(b => b.onclick = () => go({ v: "mat", m: b.dataset.m }));
-  $("hAll").onclick = () => go({ v: "multi", ids: [...MATS.keys()], modo: "rev" });
-  $("hPick").onclick = () => { $("pickBox").hidden = !$("pickBox").hidden; };
-  $("pickBox").querySelectorAll("[data-md]").forEach(b => b.onclick = () => { const ids = [...$("pickBox").querySelectorAll("input:checked")].map(x => x.value); if (!ids.length) return; go({ v: "multi", ids, modo: b.dataset.md }); });
-}
+function viewHome() { SESSION = null; setTop("Estudos TJ-SP", false); return viewInicio(H); }
 
 /* ================= estatísticas ================= */
 async function viewStats() {
@@ -368,7 +347,9 @@ async function viewManage(open) {
   SESSION = null; setTop("Gerenciamento", false);
   const sec = (id, t, body) => `<details id="d_${id}" ${open === id ? "open" : ""}><summary>${t}</summary>${body}</details>`;
   const opts = [...MATS.values()].map(M => `<option value="${esc(M.id)}">${esc(M.nome)}</option>`).join("");
+  queueMicrotask(() => { const r = $("d_ajustes"); if (r) bindAjustes(H, r, () => viewManage("ajustes")); });
   $("view").innerHTML = banners() + `<div class="box"><h2>Gerenciamento do sistema</h2><p class="hint">Tudo aqui acontece só neste aparelho. Antes de qualquer importação, correção ou restauração o app cria um ponto de recuperação automático.</p>
+  ${sec("ajustes", "Aparência e estudo", ajustesHTML(H))}
   ${sec("armaz", "Armazenamento e funcionamento offline", `<div id="armazOut"><p>Verificando…</p></div><div class="hrow"><button id="btPersist">Pedir armazenamento persistente</button></div>`)}
   ${sec("lacunas", "Importar lacunas (banco JSON)", `<p>Escolha um ou mais arquivos do banco (por exemplo <span class="mono">penal.json</span>). Você vê um resumo antes de confirmar. Pode importar de novo o mesmo arquivo: nada é duplicado.</p><div class="hrow"><button class="pri" id="btLac">Escolher arquivos do banco</button></div><div id="lacOut"></div>`)}
   ${sec("hist", "Histórico de desempenho", `<p><b>Importar</b> históricos exportados dos artefatos antigos ou deste app (vários de uma vez). Progresso mais novo nunca é substituído por um mais antigo; quando não dá para saber qual vale, o app pergunta.</p><div class="hrow"><button class="pri" id="btHist">Escolher históricos</button></div><div id="histOut"></div>
@@ -537,14 +518,43 @@ async function updInfo() {
 async function logInfo() { const L = (await DB.getAll("registro")).slice(-40).reverse(); $("logOut").innerHTML = L.length ? listaCurta(L, r => `<p><b>${esc(dataBR(r.quando))}</b> · ${esc(r.tipo)}<br><span class="mono">${esc(JSON.stringify(r.resumo)).slice(0, 300)}</span></p>`) : "<p>Nenhuma operação ainda.</p>"; }
 async function pedirPersist() { try { if (navigator.storage && navigator.storage.persist && !(await navigator.storage.persisted())) await navigator.storage.persist(); } catch (e) {} }
 
+/* ---- treino livre das atividades antigas: só registra no log (não altera progresso, memória nem agenda) ---- */
+async function registrarLivre(d, good, ms) {
+  const row = { u: d.uid, k: d.m + "#" + d.id, t: Date.now(), d: S.today(), r: good ? "acerto" : "erro", c: good ? 1 : 0, ms: Math.min(Math.max(ms, 0), 120000), msc: 0, md: "livre", s: "anterior" };
+  respostasDesdeBackup++;
+  try { await DB.run(["respostas", "meta"], t => { t.add("respostas", row); t.put("meta", { k: "respostasDesdeBackup", v: respostasDesdeBackup }); }); aviso(null); }
+  catch (e) { aviso(`<b>Não consegui registrar a resposta neste aparelho.</b>${esc(e.message || e)}`); }
+}
+
+/* ---- aparência e preferências ---- */
+function aplicarAparencia() {
+  const r = document.documentElement, t = PREF.get("pref:tema");
+  if (t === "claro" || t === "escuro") r.dataset.tema = t; else delete r.dataset.tema;
+  r.style.setProperty("--fs", String(PREF.get("pref:fs") || 1));
+}
+function setPref(k, v) { PREF.set(k, v); DB.setMeta(k, v).catch(() => {}); if (k === "pref:tema" || k === "pref:fs") aplicarAparencia(); }
+
+/* ---- ligação com os módulos da 4.4 (início, plano, quiz) ---- */
+const H = {
+  $, esc, fmt, MATS, PREF, G2N, FS: FS_OPCOES, get ACTIVE() { return ACTIVE; },
+  go: r => go(r), banners: () => banners(), bindBanners: () => bindBanners(), setPref, aviso: h => aviso(h),
+  limite: () => { const d = diaDeISO(PREF.get("pref:prova") || ""); return d == null ? null : d - 1; }, // véspera da prova
+  nMateriasG2: () => [...G2N.values()].filter(n => n > 0).length || 1,
+  respostaGravada: () => { respostasDesdeBackup++; DB.setMeta("respostasDesdeBackup", respostasDesdeBackup).catch(() => {}); },
+  sair: () => go({ v: "home" }), sessaoEncerrada: () => {},
+  iniciarSessao: cfg => QZ.iniciar(cfg), retomarSessao: snap => QZ.retomarSessao(snap)
+};
+const QZ = criarQuiz(H);
+
 /* ================= navegação ================= */
 function setTop(t, back) { $("ttl").textContent = t; $("back").hidden = !back; document.title = t === "Estudos TJ-SP" ? t : t + " · Estudos TJ"; }
 async function go(r) {
   if (SESSION) SESSION.cancelAuto();
+  if (QZ.ativa) QZ.fechar();
   route = r; window.scrollTo(0, 0);
   document.querySelectorAll(".tabs button").forEach(b => b.classList.toggle("on", b.dataset.v === (r.v === "mat" || r.v === "multi" ? "home" : r.v)));
   try {
-    if (r.v === "home") viewHome(); else if (r.v === "mat") await viewMateria(r.m); else if (r.v === "multi") await viewMulti(r.ids, r.modo);
+    if (r.v === "home") await viewHome(); else if (r.v === "plano") await viewPlano(H); else if (r.v === "mat") await viewMateria(r.m); else if (r.v === "multi") await viewMulti(r.ids, r.modo);
     else if (r.v === "stats") await viewStats(); else if (r.v === "manage") await viewManage(r.open);
   } catch (e) { $("view").innerHTML = `<div class="banner err"><b>Erro ao abrir esta tela.</b>${esc(e && e.message || e)}</div>`; console.error(e); }
 }
@@ -554,7 +564,7 @@ function netInfo() { const n = $("net"); n.textContent = navigator.onLine ? "onl
 let aplicando = false;
 async function aplicarUpdate() {
   if (!UPD || !UPD.w) return;
-  if (SESSION && SESSION.active() && !confirm("Você está no meio de uma rodada. As respostas dadas já estão salvas. Aplicar a atualização agora?")) return;
+  if ((QZ.ativa || (SESSION && SESSION.active())) && !confirm("Você está no meio de uma sessão. As respostas dadas já estão salvas. Aplicar a atualização agora?")) return;
   aplicando = true; UPD.w.postMessage({ tipo: "aplicar" });
   setTimeout(() => { if (aplicando) location.reload(); }, 4000);
 }
@@ -562,7 +572,7 @@ async function swSetup() {
   if (!("serviceWorker" in navigator)) return;
   try {
     const reg = await navigator.serviceWorker.register("sw.js");
-    const espera = async w => { let v = {}; try { v = await (await fetch("version.json", { cache: "no-store" })).json(); } catch (e) {} UPD = { w, versao: v.versao, notas: v.notas }; if (route.v === "home" && !SESSION) viewHome(); else if (route.v === "manage") updInfo(); };
+    const espera = async w => { let v = {}; try { v = await (await fetch("version.json", { cache: "no-store" })).json(); } catch (e) {} UPD = { w, versao: v.versao, notas: v.notas }; if (route.v === "home" && !SESSION && !QZ.ativa) viewHome(); else if (route.v === "manage") updInfo(); };
     if (reg.waiting && navigator.serviceWorker.controller) espera(reg.waiting);
     reg.addEventListener("updatefound", () => { const w = reg.installing; if (!w) return; w.addEventListener("statechange", () => { if (w.state === "installed" && navigator.serviceWorker.controller) espera(w); }); });
     navigator.serviceWorker.addEventListener("controllerchange", () => { if (aplicando) location.reload(); });
@@ -577,7 +587,7 @@ async function boot() {
   $("back").onclick = () => go({ v: "home" });
   document.querySelectorAll(".tabs button").forEach(b => b.onclick = () => go({ v: b.dataset.v }));
   addEventListener("online", netInfo); addEventListener("offline", netInfo); netInfo();
-  try { await loadAll(); } catch (e) {
+  try { await loadAll(); aplicarAparencia(); } catch (e) {
     $("view").innerHTML = `<div class="banner err"><b>Não consegui abrir o armazenamento local.</b>${esc(e.message || e)}<br>Se estiver em navegação privada, saia dela. Feche outras abas deste app e abra de novo.</div>`; swSetup(); return;
   }
   go({ v: "home" });
@@ -585,4 +595,4 @@ async function boot() {
   if (MATS.size) pedirPersist();
 }
 boot();
-window.__TJ = { DB, X, S, loadAll, go, PR, MATS, version: APP_VERSION, get sess() { return SESSION; }, get route() { return route; } }; // usado pelos testes automáticos
+window.__TJ = { DB, X, S, SS, QZ, H, G2N, loadAll, go, PR, MATS, version: APP_VERSION, get sess() { return SESSION; }, get route() { return route; } }; // usado pelos testes automáticos

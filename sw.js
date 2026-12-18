@@ -4,10 +4,8 @@ const VERSION = "1.2.0-dev";
 // o nome do cache inclui o endereço (escopo) do app: duas cópias no mesmo usuario.github.io não apagam o cache uma da outra
 const ESCOPO = self.registration.scope;
 const CACHE = "tj-app-" + VERSION + "@" + ESCOPO;
-const FILES = ["./", "index.html", "styles.css", "app.js", "db.js", "srs.js", "data.js", "manifest.webmanifest", "version.json",
-  "icon-180.png", "icon-192.png", "icon-512.png", "icon-maskable-512.png",
-  "literata-latin-500-normal.woff2", "literata-latin-700-normal.woff2", "kalam-latin-400-normal.woff2", "kalam-latin-700-normal.woff2",
-  "instrument-sans-latin-400-normal.woff2", "instrument-sans-latin-600-normal.woff2", "instrument-sans-latin-700-normal.woff2"];
+const FILES = ["./", "index.html", "styles.css", "app.js", "db.js", "srs.js", "data.js", "memoria.js", "plano.js", "sessao.js", "quiz.js", "inicio.js", "planoui.js", "manifest.webmanifest", "version.json",
+  "icon-180.png", "icon-192.png", "icon-512.png", "icon-maskable-512.png"];
 
 self.addEventListener("install", e => {
   // baixa tudo de novo (sem cache HTTP); se algum arquivo faltar, a versão nova NÃO é instalada e a atual continua
