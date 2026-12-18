@@ -61,7 +61,7 @@ function painel(H, ordem, minDe) {
       const row = b.closest(".pkm"), div = row.querySelector(".pkmods"), m = row.dataset.m;
       if (!div.hidden) { div.hidden = true; return; }
       if (!div.dataset.pronto) {
-        const Mt = H.MATS.get(m), ids = new Set((await DB.getAll("lacunas", "materia", m)).filter(l => l.geracao === 2).map(l => (Mt._ass.get(l.assunto) || {}).modulo));
+        const Mt = H.MATS.get(m), ids = new Set((await DB.getAll("lacunas", "materia", m)).filter(SS.apresentavel).map(l => (Mt._ass.get(l.assunto) || {}).modulo));
         div.innerHTML = (Mt.modulos || []).filter(x => ids.has(x.id)).map(x => `<label class="pkc"><input type="checkbox" class="pkmod" value="${esc(x.id)}" checked> <span>Módulo ${esc(x.id)} · ${esc(x.nome)}</span></label>`).join("") || "<p class='hint'>Sem módulos.</p>"; div.dataset.pronto = 1;
       }
       div.hidden = false;
@@ -78,12 +78,12 @@ function painel(H, ordem, minDe) {
     if (sel.some(x => x.vazio)) return erro("Marque pelo menos um módulo nas matérias com módulos abertos.");
     if (modo === "tempo") sel.forEach(x => H.setPref("pref:min:" + x.materia, x.v));
     if (modo === "livre") {
-      const todas = []; for (const x of sel) { const Mt = H.MATS.get(x.materia), set = x.modulos && new Set(x.modulos); todas.push(...(await DB.getAll("lacunas", "materia", x.materia)).filter(l => l.geracao === 2 && (!set || set.has((Mt._ass.get(l.assunto) || {}).modulo)))); }
+      const todas = []; for (const x of sel) { const Mt = H.MATS.get(x.materia), set = x.modulos && new Set(x.modulos); todas.push(...(await DB.getAll("lacunas", "materia", x.materia)).filter(l => SS.apresentavel(l) && (!set || set.has((Mt._ass.get(l.assunto) || {}).modulo)))); }
       if (!todas.length) return erro("Não há atividades nesta seleção.");
       return H.iniciarSessao({ modo: "livre", blocos: [{ materia: "*", fila: SS.listaLivre(todas, Date.now()) }] });
     }
     if (modo === "sequencial" && seqTodas) {
-      const todas = []; for (const x of sel) { const Mt = H.MATS.get(x.materia), set = x.modulos && new Set(x.modulos); const L = (await DB.getAll("lacunas", "materia", x.materia)).filter(l => l.geracao === 2 && (!set || set.has((Mt._ass.get(l.assunto) || {}).modulo))); todas.push(...SS.listaOrdenada(L, Mt)); }
+      const todas = []; for (const x of sel) { const Mt = H.MATS.get(x.materia), set = x.modulos && new Set(x.modulos); const L = (await DB.getAll("lacunas", "materia", x.materia)).filter(l => SS.apresentavel(l) && (!set || set.has((Mt._ass.get(l.assunto) || {}).modulo))); todas.push(...SS.listaOrdenada(L, Mt)); }
       if (!todas.length) return erro("Não há atividades nesta seleção.");
       return H.iniciarSessao({ modo: "livre", ordenado: true, blocos: [{ materia: "*", fila: todas }] });
     }
