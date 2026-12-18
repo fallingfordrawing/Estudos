@@ -554,9 +554,10 @@ async function go(r) {
   route = r; window.scrollTo(0, 0);
   document.querySelectorAll(".tabs button").forEach(b => b.classList.toggle("on", b.dataset.v === (r.v === "mat" || r.v === "multi" ? "home" : r.v)));
   try {
-    if (r.v === "home") await viewHome(); else if (r.v === "plano") await viewPlano(H); else if (r.v === "mat") await viewMateria(r.m); else if (r.v === "multi") await viewMulti(r.ids, r.modo);
+    if (r.v === "home") await viewHome(); else if (r.v === "plano") { SESSION = null; setTop("Plano", false); await viewPlano(H); } else if (r.v === "mat") await viewMateria(r.m); else if (r.v === "multi") await viewMulti(r.ids, r.modo);
     else if (r.v === "stats") await viewStats(); else if (r.v === "manage") await viewManage(r.open);
   } catch (e) { $("view").innerHTML = `<div class="banner err"><b>Erro ao abrir esta tela.</b>${esc(e && e.message || e)}</div>`; console.error(e); }
+  if (route === r) window.scrollTo(0, 0);
 }
 function netInfo() { const n = $("net"); n.textContent = navigator.onLine ? "online" : "offline"; n.classList.toggle("off", !navigator.onLine); }
 

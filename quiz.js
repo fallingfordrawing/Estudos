@@ -23,7 +23,7 @@ export function compararAlternativas(a, b, esc) {
 export function criarQuiz(H) {
   const { $, esc, fmt, MATS } = H;
   let s = null, L = null, alts = [], certaId = "", tick = null, nTick = 0, pausado = false, autoTmr = null, ocupado = false, ativa = false;
-  let lp = null, suprime = false, pend = [], fimSessao = null;
+  let lp = null, suprime = null, pend = [], fimSessao = null;
   const lacs = new Map(), g2 = new Map();
   const pref = (k, d) => (H.PREF.has(k) ? H.PREF.get(k) : d);
   const A = () => s && s.atual;
@@ -260,7 +260,7 @@ export function criarQuiz(H) {
     $("qAa").onclick = () => { const i = FS_OPCOES.indexOf(pref("pref:fs", 1)); H.setPref("pref:fs", FS_OPCOES[(i + 1) % FS_OPCOES.length]); };
     const c = $("qConteudo");
     c.addEventListener("click", e => {
-      if (suprime) { e.preventDefault(); return; }
+      if (suprime && e.target.closest(".qalt") && e.target.closest(".qalt").dataset.id === suprime) { e.preventDefault(); return; }
       const x = e.target.closest(".qx"), b = e.target.closest(".qa");
       if (x) alternarRisco(x.dataset.x); else if (b) selecionar(b.dataset.id);
     });
@@ -269,7 +269,7 @@ export function criarQuiz(H) {
       lp = { id: b.dataset.id, x: e.clientX, y: e.clientY, fired: false }; lp.tm = setTimeout(() => { if (lp) { lp.fired = true; alternarRisco(lp.id); } }, 450);
     });
     c.addEventListener("pointermove", e => { if (lp && !lp.fired && Math.hypot(e.clientX - lp.x, e.clientY - lp.y) > 8) { clearTimeout(lp.tm); lp = null; } });
-    const solta = () => { if (!lp) return; clearTimeout(lp.tm); if (lp.fired) { suprime = true; setTimeout(() => { suprime = false; }, 500); } lp = null; };
+    const solta = () => { if (!lp) return; clearTimeout(lp.tm); if (lp.fired) { suprime = lp.id; setTimeout(() => { suprime = null; }, 500); } lp = null; };
     c.addEventListener("pointerup", solta); c.addEventListener("pointercancel", () => { if (lp) { clearTimeout(lp.tm); lp = null; } });
     c.addEventListener("contextmenu", e => e.preventDefault());
     tick = setInterval(() => { if (!s || pausado || !s.rodando) return; SS.amostrar(s, Date.now()); tempo(); if (++nTick % 10 === 0) salvar(); }, 1000);
