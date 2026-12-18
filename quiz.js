@@ -29,7 +29,7 @@ export function criarQuiz(H) {
   const A = () => s && s.atual;
 
   /* ---------- dados ---------- */
-  const lacunasG2 = async m => { if (!g2.has(m)) g2.set(m, (await DB.getAll("lacunas", "materia", m)).filter(l => l.geracao === 2)); return g2.get(m); };
+  const lacunasG2 = async m => { if (!g2.has(m)) g2.set(m, (await DB.getAll("lacunas", "materia", m)).filter(SS.apresentavel)); return g2.get(m); };
   const lacuna = async u => { if (!lacs.has(u)) lacs.set(u, (await DB.get("lacunas", u)) || null); return lacs.get(u); };
   const modDe = (Mt, l) => { const x = Mt._ass.get(l.assunto); return x ? x.modulo : null; };
   const aviso = h => H.aviso(h);
@@ -79,7 +79,7 @@ export function criarQuiz(H) {
     }
   }
   function prepararAlts(lac) {
-    L = lac; const a = s.atual, todas = SS.alternativas(L, a.seed); certaId = SS.altId(L.resposta);
+    L = lac; const a = s.atual, todas = SS.alternativas(L, a.seed) || []; certaId = SS.altId(L.resposta);
     if (a.ordem) { const m = new Map(todas.map(x => [x.id, x])); alts = a.ordem.map(id => m.get(id)).filter(Boolean); if (alts.length !== todas.length) alts = todas; } else alts = todas;
   }
 

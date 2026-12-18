@@ -24,6 +24,30 @@ const RX_POS = [
   /\b(?:primeira|segunda|terceira|quarta|quinta|última)\s+(?:alternativa|opção)\b/i,
 ];
 export const citaPosicao = L => [L.enunciado, L.resposta, L.explicacao, L.pegadinha].concat(Array.isArray(L.opcoes) ? L.opcoes : []).some(t => typeof t === "string" && RX_POS.some(r => r.test(t)));
+// Ordem FIXA das alternativas (letras/posições citadas). A ordem pretendida precisa ser garantida: o arquivo declara `posicao`
+// (1 a 5 = onde a resposta certa entra entre as 4 erradas, mantidas na ordem do arquivo). Sem isso a atividade é RECUSADA.
+const RX_LETRA = /(?:[Aa]lternativas?|[Ll]etras?|[Ii]tens?|[Oo]p[çc](?:ão|ões|ao|oes))\s+["“(]?([A-E])["”)]?(?![\p{L}])/gu;
+const RX_PAR = /\(\s*([A-E])\s*\)/g;
+const RX_ANT = /\b(?:anteriores|acima)\b/i, RX_POST = /\b(?:abaixo|seguintes)\b/i;
+export function listaFixa(L) {
+  const op = Array.isArray(L.opcoes) ? L.opcoes : [], n = op.length + 1;
+  if (!Number.isInteger(L.posicao) || L.posicao < 1 || L.posicao > n) return null;
+  const l = op.slice(); l.splice(L.posicao - 1, 0, L.resposta); return l;
+}
+export function errosOrdemFixa(L) {
+  const e = [], lista = listaFixa(L);
+  if (!lista) return ['ordem fixa exige "posicao" inteira de 1 a ' + ((L.opcoes || []).length + 1) + " (onde a resposta certa fica)"];
+  lista.forEach((t, i) => {
+    const eu = "ABCDE"[i], txt = String(t);
+    for (const r of [RX_LETRA, RX_PAR]) { r.lastIndex = 0; let m; while ((m = r.exec(txt))) if (m[1] === eu) e.push(`a alternativa ${eu} cita a si mesma`); }
+    if (RX_ANT.test(txt) && i !== lista.length - 1) e.push(`a alternativa ${eu} cita as anteriores/acima e precisa ser a última`);
+    if (RX_POST.test(txt) && i !== 0) e.push(`a alternativa ${eu} cita as seguintes/abaixo e precisa ser a primeira`);
+  });
+  return e;
+}
+/** A atividade da geração 2 pode ser apresentada? Se cita letras/posições, só com ordem fixa válida e garantida. */
+export const ordemGarantida = L => !citaPosicao(L) || (L.embaralhar === false && errosOrdemFixa(L).length === 0);
+export const apresentavel = L => !!L && L.geracao === 2 && ordemGarantida(L);
 export const geracaoDe = L => (L && L.geracao === 2 ? 2 : 1);
 // Identificação estável de uma alternativa (log de respostas): hash do TEXTO, nunca da letra ou da posição.
 // Embaralhar não muda nada; editar o texto de uma alternativa gera um id novo só para ela (as confusões antigas não migram).
@@ -119,10 +143,15 @@ export function validarLacuna(L, M, imgs) {
       if (M.id === "atu" && a && L.refs.some(r => r.modulo !== a.modulo)) e.push("Atualidades: refs de outro módulo (não misturar acontecimentos de módulos diferentes)");
     }
   }
-  if (g2 && L.embaralhar !== false && citaPosicao(L)) e.push('cita letra ou posição de alternativa: use "embaralhar": false');
+  if (L.posicao !== undefined && !(Number.isInteger(L.posicao) && L.posicao >= 1 && L.posicao <= 5)) e.push("posicao deve ser um inteiro de 1 a 5");
+  if (g2 && L.posicao !== undefined && L.embaralhar !== false) e.push('"posicao" só vale com "embaralhar": false');
+  if (g2 && citaPosicao(L)) {
+    if (L.embaralhar !== false) e.push('cita letra ou posição de alternativa: use "embaralhar": false e "posicao" — atividade recusada');
+    else e.push(...errosOrdemFixa(L).map(x => "ordem fixa: " + x));
+  }
   return e;
 }
-const NOVOS = ["estrategia", "relevancia", "nucleo", "pagina", "refs", "pegadinha", "embaralhar", "cabecalho", "confunde"];
+const NOVOS = ["estrategia", "relevancia", "nucleo", "pagina", "refs", "pegadinha", "embaralhar", "posicao", "cabecalho", "confunde"];
 const LAC_CAMPOS = ["id", "assunto", "tipo", "enunciado", "resposta", "opcoes", "explicacao", "ordem", "artigo", "ref", "imagem", "geracao"].concat(NOVOS);
 const limpaLac = (L, m) => { const o = { materia: m }; LAC_CAMPOS.forEach(k => { if (L[k] !== undefined) o[k] = clone(L[k]); }); o.uid = uidOf(m, L.id); return o; };
 // campos editáveis (correções e operações): a GERAÇÃO nunca muda por edição — o progresso não passa de uma geração para outra

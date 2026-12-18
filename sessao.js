@@ -4,6 +4,8 @@ import * as M from "./memoria.js";
 import * as P from "./plano.js";
 import * as DB from "./db.js";
 import { hash, today } from "./srs.js";
+import { listaFixa, apresentavel, ordemGarantida } from "./data.js";
+export { apresentavel };
 
 export const CHAVE = "sessao:atual";
 export const EXPIRA_MS = 12 * 3600 * 1000;   // sessão aberta há mais de 12 h é encerrada sem prejuízo
@@ -36,6 +38,9 @@ export const materiaDe = u => u.slice(0, u.indexOf(":"));
 export function alternativas(L, semente) {
   const certa = { id: altId(L.resposta), texto: L.resposta, correta: true };
   const outras = (L.opcoes || []).map(t => ({ id: altId(t), texto: t, correta: false }));
+  if (!ordemGarantida(L)) return null; // cita letras/posições sem ordem fixa garantida: nunca apresentar
+  const fixa = L.embaralhar === false ? listaFixa(L) : null;
+  if (fixa) return fixa.map(t => t === L.resposta ? certa : outras.find(o => o.texto === t)); // ordem exatamente a do arquivo
   if (L.embaralhar !== false) return embaralharDet([certa].concat(outras), semente);
   const fim = outras.filter(o => /^(nenhuma|todas)\b/i.test(o.texto)), meio = outras.filter(o => !fim.includes(o));
   meio.splice(h32(String(L.id)) % (meio.length + 1), 0, certa);
@@ -60,9 +65,9 @@ const REL = ["alta", "media", "baixa"];
 export async function carregarBase(materia, o = {}) {
   const dia = o.dia ?? today(), desde = Date.now() - JANELA * 86400000;
   const [lacs, mem, resp, est] = await Promise.all([
-    o.lacs ? Promise.resolve(o.lacs) : DB.getAll("lacunas", "materia", materia).then(L => L.filter(l => l.geracao === 2)),
+    o.lacs ? Promise.resolve(o.lacs) : DB.getAll("lacunas", "materia", materia).then(L => L.filter(apresentavel)),
     DB.getAll("memoria", "materia", materia),
-    DB.getAll("respostas", "t", IDBKeyRange.lowerBound(desde)),
+    o.resp ? Promise.resolve(o.resp.filter(r => r.t >= desde)) : DB.getAll("respostas", "t", IDBKeyRange.lowerBound(desde)), // o.resp: linhas já lidas (evita reler o log inteiro por matéria)
     DB.getAll("estudos", "materia", materia)]);
   return { materia, dia, lacs, mem: new Map(mem.map(r => [r.k, r])), resp: resp.filter(r => r.u && materiaDe(r.u) === materia), teoria: new Map(est.map(r => [r.k, r.teoria == null ? null : r.teoria])) };
 }

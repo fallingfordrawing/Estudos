@@ -67,7 +67,7 @@ export async function planoCobertura(H) {
   for (const m of mats) {
     const Mt = H.MATS.get(m); let det = "";
     try {
-      const lacs = D.lacs.filter(l => l.materia === m), base = await SS.carregarBase(m, { dia: hoje, lacs });
+      const lacs = D.lacs.filter(l => l.materia === m), base = await SS.carregarBase(m, { dia: hoje, lacs, resp: D.rows });
       const ctx = SS.montarCtx(base, { modulos: null, modDe: l => { const a = Mt._ass.get(l.assunto); return a ? a.modulo : ""; }, incDe: id => { const x = Mt._mods.get(id); return x && x.incidencia; }, limite: H.limite(), nMaterias: H.nMateriasG2(), minutos: 15 });
       const e = P.estimarCobertura(ctx), n = e.nunca.alta + e.nunca.media;
       if (e.cabem != null && n) det = `<p class="hint">Mantendo o ritmo atual, cerca de ${e.cabem >= n ? "todos os" : num(e.cabem) + " dos"} ${num(n)} núcleos importantes ainda não apresentados cabem até a prova. ${e.cabem >= n ? "" : "O restante pode ser priorizado depois, no seu tempo; a meta não muda sozinha."}</p>`;
