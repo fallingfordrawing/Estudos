@@ -52,7 +52,7 @@ export function indicios(rowsK) {
 export const ORIENTACAO = { inicial: "Retomar a apostila deste módulo antes de novas questões.", esquecimento: "Reforçar a informação que já tinha sido acertada.", confusao: "Comparar os conceitos semelhantes na apostila." };
 
 const PESO = { erro: 1, chute: 0.6, duvida: 0.3, normal: 0 }, RELP = { alta: 1.2, media: 1, baixa: 0.8 };
-/** Diagnóstico semanal: até 2 módulos com resp ≥ 10, ≥ 5 núcleos distintos (versões do mesmo núcleo contam uma vez) e ≥ 2 dias.
+/** Diagnóstico semanal: até 2 módulos com resp ≥ 10, ≥ 5 núcleos distintos (versões do mesmo núcleo contam uma vez). Em um único dia só aparece dificuldade inicial; recorrência exige dias diferentes.
  *  lac: Map u -> {mod, ass, ref, rel}. Sem dados suficientes: lista vazia (a tela informa de forma neutra). */
 export function diagnostico(rows, lac, hoje, n = 2) {
   const j = janela(hoje), W = rows.filter(r => REG(r.md) && dentro(r, j)), por = new Map();
@@ -60,7 +60,7 @@ export function diagnostico(rows, lac, hoje, n = 2) {
   const res = [];
   for (const [id, L] of por) {
     const nuc = new Set(L.map(r => r.k)), dias = new Set(L.map(r => r.d));
-    if (L.length < MIN_RESP || nuc.size < MIN_ATIV || dias.size < MIN_DIAS) continue;
+    if (L.length < MIN_RESP || nuc.size < MIN_ATIV) continue;
     let soma = 0, rel = 0; const kd = new Map();
     for (const r of L) { soma += PESO[classe(r)]; rel += RELP[(lac.get(r.u) || {}).rel] || 1; if (classe(r) === "erro") { if (!kd.has(r.k)) kd.set(r.k, new Set()); kd.get(r.k).add(r.d); } }
     const recor = [...kd.values()].filter(d => d.size >= 2).length;
@@ -68,7 +68,7 @@ export function diagnostico(rows, lac, hoje, n = 2) {
     const ind = new Set(), ass = new Map();
     for (const k of nuc) for (const x of indicios(L.filter(r => r.k === k))) ind.add(x);
     for (const r of L) if (classe(r) !== "normal") { const l = lac.get(r.u); const a = l.ass || "—"; if (!ass.has(a)) ass.set(a, { n: 0, refs: new Set() }); const e = ass.get(a); e.n++; if (l.ref) e.refs.add(l.ref); }
-    res.push({ id, score, resp: L.length, nucleos: nuc.size, dias: dias.size, indicios: [...ind], assuntos: [...ass].sort((a, b) => b[1].n - a[1].n).slice(0, 3).map(([a, e]) => ({ ass: a, paginas: [...e.refs].slice(0, 3) })) });
+    res.push({ id, umDia: dias.size < MIN_DIAS, score, resp: L.length, nucleos: nuc.size, dias: dias.size, indicios: [...ind], assuntos: [...ass].sort((a, b) => b[1].n - a[1].n).slice(0, 3).map(([a, e]) => ({ ass: a, paginas: [...e.refs].slice(0, 3) })) });
   }
   return res.filter(x => x.score >= 0.2).sort((a, b) => b.score - a.score || (a.id < b.id ? -1 : 1)).slice(0, n);
 }
@@ -87,7 +87,7 @@ export function faixa(est, hoje) {
 export function cobertura(nucleos, mem, hoje) {
   const seen = new Set(), por = {};
   for (const n of nucleos) { if (seen.has(n.k)) continue; seen.add(n.k); const e = mem.get(n.k), p = por[n.materia] || (por[n.materia] = { total: 0, nunca: 0, aprendendo: 0, reforco: 0, dominado: 0, faixas: { firme: 0, estavel: 0, consolidando: 0, reforcar: 0 } });
-    p.total++; p[situacao(e, hoje)]++; const f = faixa(e, hoje); if (f) p.faixas[f]++; }
+    p.total++; p[situacao(e, hoje)]++; if (e && e.prox != null && e.prox <= hoje) p.hoje++; const f = faixa(e, hoje); if (f) p.faixas[f]++; }
   return por;
 }
 /** Matérias sem revisão inteligente na janela (falta de oportunidade, nunca dificuldade). */
@@ -116,5 +116,5 @@ export function relatorio(rows, lac, sinal, marcadas, hoje, dias = 28, agora = n
   }
   return { formato: "tj-relatorio", versaoFormato: 1, geradoEm: agora, periodo: { de: String(j.de), ate: String(j.ate) },
     modulos: modulos.sort((a, b) => (a.materia + a.modulo < b.materia + b.modulo ? -1 : 1)),
-    sinalizacoes: sinal.filter(x => x.dia >= j.de).map(x => ({ u: x.u, tipo: x.tipo, grupo: GRUPO[x.tipo] || "analise", nota: (x.nota || "").slice(0, 200), dia: x.dia })), marcadas: marcadas.slice(0, 200), reforcos: [] };
+    sinalizacoes: sinal.map(x => ({ u: x.u, tipo: x.tipo, grupo: GRUPO[x.tipo] || "analise", nota: (x.nota || "").slice(0, 200), dia: x.dia })), marcadas: marcadas.slice(0, 200), reforcos: [] };
 }
