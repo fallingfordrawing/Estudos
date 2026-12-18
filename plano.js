@@ -4,7 +4,7 @@
 import * as M from "./memoria.js";
 
 export const PADRAO = Object.freeze({
-  ret: { alta: 0.9, media: 0.9, baixa: 0.9 },          // retenção-alvo por relevância (estratégia)
+  ret: { alta: 0.9, media: 0.85, baixa: 0.8 },         // retenção-alvo por relevância (aprovada como inicial em 18/12/2026)
   pesoRel: { alta: 1, media: 0.7, baixa: 0.35 },
   pesoInc: { alta: 1.15, media: 1, baixa: 0.9 },       // inferência usa metade do efeito; sem dado = 1
   garantia: { alta: 21, media: 35, baixa: 60 },        // dias de atraso DEPOIS do vencimento (decisão A)
@@ -15,11 +15,12 @@ export const PADRAO = Object.freeze({
   limiteSemana: 3, baixaErros: 3, baixaIntervaloMin: 7, // limites de frequência (por núcleo)
   fracCapacidade: 0.8, semanasPrevisao: 4, pFalhaNova: 0.3, // porta de entrada das novas
   fracFolga: 1.0,                                      // sessão que acabaria cedo: novas extras até 100% da capacidade prevista
-  pisoNovasRecentes: 0.2,                              // fração da sessão garantida às novas da semana
+  pisoNovasRecentes: 0.35,                             // reserva flexível às novas da semana (sobra redistribuída)
   fracCobertura: 0.3,                                  // parte das novas reservada a núcleos antigos nunca vistos
   fimNovasAntes: 14, pNova: 0.3, adiantarDias: 2, tamRef: 0,
   fracNovasMedia: 0,                                   // parte das novas reservada à relevância média quando ainda há alta
-  novasFolgaReta: false                                // reta final: sobra de tempo também para novas de relevância alta (decisão pendente)
+  novasFolgaReta: true,                                // reta final: sobra de tempo também para novas de relevância alta (aprovado)
+  diasConsolidacao: 1                                  // na véspera: nenhuma nova, só consolidação
 });
 const REL = ["alta", "media", "baixa"];
 const rank = r => Math.max(REL.indexOf(r || "media"), 0);
@@ -140,6 +141,7 @@ export function planejarSessao(ctx) {
   const ativos = ctx.nucleos.filter(n => n.ativo !== false);
   const porta = portaNovas(ctx, ativos, P);
   const fimNovas = limite != null && dia > limite - P.fimNovasAntes;
+  const consolidacao = limite != null && limite - dia < P.diasConsolidacao;
   const c = { rec: [], man: [], dif: [], gar: [], adi: [], novRec: [], novCob: [] };
   let bloq = 0, nunca = 0;
   for (const n of ativos) {
@@ -147,6 +149,7 @@ export function planejarSessao(ctx) {
     if (bloqueado(n, dia, P)) { bloq++; continue; }
     const rel = relDe(n), pr = prioridade(n, dia, limite, P);
     if (!n.est) {
+      if (consolidacao) continue;
       if (recente(n, dia, P)) { if (!fimNovas || rel !== "baixa" || n.atu) c.novRec.push({ n, pr }); }
       else if (!fimNovas) c.novCob.push({ n, pr });
       continue;
@@ -206,7 +209,7 @@ export function planejarSessao(ctx) {
   for (const x of resto) pega(x, x.pool, x.nova ? "nova" : "rev", B);
   // (4) folga: se a sessão acabaria cedo, mais novas, desde que a carga prevista não passe de fracFolga da capacidade
   const nNovas = () => escolhidos.filter(e => e.tipo === "nova").length;
-  if (B - t > seg && (!fimNovas || P.novasFolgaReta)) {
+  if (B - t > seg && !consolidacao && (!fimNovas || P.novasFolgaReta)) {
     const extra = Math.max(0, portaNovas(ctx, ativos, P, P.fracFolga).novasSemana - nNovas());
     let k = 0;
     const cand = fimNovas ? ativos.filter(n => !n.est && relDe(n) === "alta" && !usados.has(n.k) && !bloqueado(n, dia, P)).map(n => ({ n, pool: "man" }))
@@ -227,7 +230,7 @@ export function planejarSessao(ctx) {
   });
   const garFora = c.gar.filter(x => !usados.has(x.n.k)).length;
   return { itens, seg: t, porta, info: { periodo: per, bloqueados: bloq, nuncaVistos: nunca, garantiasForaDaSessao: garFora,
-    vencidosForaDaSessao: [...c.rec, ...c.man, ...c.dif].filter(x => !usados.has(x.n.k)).length, fimNovas } };
+    vencidosForaDaSessao: [...c.rec, ...c.man, ...c.dif].filter(x => !usados.has(x.n.k)).length, fimNovas, consolidacao } };
 }
 
 /**
