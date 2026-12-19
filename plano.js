@@ -51,8 +51,8 @@ export function necessidade(n, dia, limite, P = PADRAO) {
 export const prioridade = (n, dia, limite, P = PADRAO) =>
   (n.est ? necessidade(n, dia, limite, P) : P.pNova) * P.pesoRel[relDe(n)] * pesoInc(n, P);
 
-const recente = (n, dia, P) => n.teoria != null && dia - n.teoria >= 0 && dia - n.teoria <= P.diasRecente;
-function dificil(n, dia, P) {
+export const recente = (n, dia, P) => n.teoria != null && dia - n.teoria >= 0 && dia - n.teoria <= P.diasRecente;
+export function dificil(n, dia, P) {
   const e = n.est; if (!e) return false;
   return M.lapsosNaJanela(e, dia, P.janelaLapsos) >= 2 || e.nota === 1 || e.D >= P.dLim;
 }

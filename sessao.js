@@ -237,3 +237,111 @@ export async function resumoInicio(dia = today()) {
   }
   return { minutos: Math.round(ms / 60000), materias: mats.size, questoes: n, ult };
 }
+
+/* ---------- 1.2.1: prévia da sessão, sugestão do dia, estado dos módulos e cronograma (SOMENTE LEITURA) ----------
+   Usam exatamente montarCtx/planejarSessao: nada aqui grava memória, agenda, respostas ou progresso. */
+export const DIAS_RETORNO_MATERIA = 7;       // uma matéria sem prática há 7 dias ou mais volta a ser sugerida (garantia de retorno entre matérias)
+export const MOTIVOS = { hoje: "Recomendado para hoje", recente: "Teoria estudada recentemente", revisar: "Momento de revisar", reforco: "Reforço recomendado",
+  novo: "Conteúdo ainda não apresentado", consolidado: "Conhecimento consolidado", alta: "Alta incidência na VUNESP", retomar: "Boa hora de retomar esta matéria" };
+const ORDEM_MOTIVOS = ["recente", "revisar", "reforco", "novo", "alta"];
+export const fmtDia = d => { if (d == null) return ""; const [, m, dd] = new Date(d * 86400000).toISOString().slice(0, 10).split("-"); return `${dd}/${m}`; };
+const MESES = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"], SEM = ["dom", "seg", "ter", "qua", "qui", "sex", "sáb"];
+export const rotuloDia = (d, hoje) => { const t = new Date(d * 86400000); return d === hoje ? "Hoje" : d === hoje + 1 ? "Amanhã" : `${SEM[t.getUTCDay()]}, ${t.getUTCDate()} ${MESES[t.getUTCMonth()]}`; };
+
+/** Lê o necessário uma única vez (respostas de 28 dias + atividades da geração 2 de cada matéria). cfg: {mats:[{id,nome,Mt}], dia, limite, nMaterias} */
+export async function carregarCenario(cfg) {
+  const resp = await DB.getAll("respostas", "t", IDBKeyRange.lowerBound(Date.now() - JANELA * 86400000)), cen = new Map();
+  for (const m of cfg.mats) {
+    const lacs = (await DB.getAll("lacunas", "materia", m.id)).filter(apresentavel), base = await carregarBase(m.id, { dia: cfg.dia, lacs, resp });
+    const modDe = l => { const x = m.Mt._ass.get(l.assunto); return x ? x.modulo : null; };
+    const o = { modulos: null, modDe, incDe: id => { const x = m.Mt._mods.get(id); return x && x.incidencia; }, limite: cfg.limite, nMaterias: cfg.nMaterias };
+    cen.set(m.id, { m, base, o, ctx0: montarCtx(base, Object.assign({}, o, { minutos: 1 })) });
+  }
+  return cen;
+}
+/** Plano de uma matéria para `minutos`, num dia (hoje ou futuro) e sem os núcleos já previstos em dias anteriores (`fora`). */
+export function planejarMateria(c, minutos, extra = {}) {
+  const ctx = Object.assign({}, c.ctx0, { minutos, dia: extra.dia ?? c.ctx0.dia });
+  if (extra.fora && extra.fora.size) ctx.nucleos = c.ctx0.nucleos.filter(n => !extra.fora.has(n.k));
+  if (extra.modulos) ctx.nucleos = ctx.nucleos.filter(n => extra.modulos.has(n.mod));
+  return { ctx, plano: P.planejarSessao(ctx) };
+}
+/** Módulos previstos, motivos e urgência agregada por minuto (soma das prioridades do próprio planejador ÷ minutos). */
+export function resumirPlano(ctx, plano) {
+  const porK = new Map(ctx.nucleos.map(n => [n.k, n])), mods = new Map(); let pr = 0;
+  for (const it of plano.itens) {
+    const n = porK.get(it.k); if (!n) continue;
+    let m = mods.get(n.mod); if (!m) mods.set(n.mod, m = { id: n.mod, n: 0, novas: 0, flags: new Set(), inc: n.inc ? { nivel: n.inc, natureza: n.incNat } : null });
+    m.n++; if (it.tipo === "nova") m.novas++;
+    const rec = P.recente(n, ctx.dia, P.PADRAO);
+    if (rec) m.flags.add("recente");
+    if (it.tipo === "rev") m.flags.add(it.pool === "dif" ? "reforco" : "revisar");
+    if (it.tipo === "nova" && !rec) m.flags.add("novo");
+    if (n.inc === "alta") m.flags.add("alta");
+    pr += P.prioridade(n, ctx.dia, ctx.limite);
+  }
+  const lista = [...mods.values()].sort((a, b) => a.id < b.id ? -1 : 1);
+  lista.forEach(m => { m.motivos = ORDEM_MOTIVOS.filter(k => m.flags.has(k)); });
+  return { modulos: lista, itens: plano.itens.length, score: pr / Math.max(plano.seg / 60, 1) };
+}
+/** Estado de cada módulo (para a escolha manual): indicadores, datas da teoria e da última prática. */
+export function estadoModulos(ctx, plano) {
+  const pl = new Map(resumirPlano(ctx, plano).modulos.map(m => [m.id, m])), out = new Map();
+  for (const n of ctx.nucleos) {
+    let e = out.get(n.mod); if (!e) out.set(n.mod, e = { id: n.mod, total: 0, nunca: 0, vencidos: 0, dif: 0, baixaR: 0, teoria: n.teoria, ultima: null, inc: n.inc ? { nivel: n.inc, natureza: n.incNat } : null, plano: pl.get(n.mod) || null });
+    e.total++;
+    if (!n.est) { e.nunca++; continue; }
+    if (ctx.dia >= n.est.prox) e.vencidos++;
+    if (P.dificil(n, ctx.dia, P.PADRAO)) e.dif++;
+    if (M.rNoDia(n.est, ctx.dia) < P.retencaoDe(n)) e.baixaR++;
+    if (n.est.ultima != null && (e.ultima == null || n.est.ultima > e.ultima)) e.ultima = n.est.ultima;
+  }
+  for (const e of out.values()) {
+    const r = [];
+    if (e.plano) r.push("hoje");
+    if (e.teoria != null && ctx.dia - e.teoria >= 0 && ctx.dia - e.teoria <= P.PADRAO.diasRecente) r.push("recente");
+    if (e.vencidos) r.push("revisar");
+    if (e.dif) r.push("reforco");
+    if (e.nunca === e.total) r.push("novo");
+    if (!e.nunca && !e.vencidos && !e.dif && !e.baixaR) r.push("consolidado");
+    if (e.inc && e.inc.nivel === "alta") r.push("alta");
+    e.indic = r;
+  }
+  return out;
+}
+/** Escolhe as matérias do dia: urgência agregada por minuto; matérias paradas há ≥ 7 dias têm garantia de retorno (no máximo metade das vagas). */
+export function escolherMaterias(cands, o) {
+  const dias = id => o.ult.has(id) ? o.dia - o.ult.get(id) : 1e9, nome = (a, b) => a.nome.localeCompare(b.nome, "pt-BR");
+  const forcadas = cands.filter(c => dias(c.id) >= DIAS_RETORNO_MATERIA).sort((a, b) => dias(b.id) - dias(a.id) || nome(a, b));
+  const livres = cands.slice().sort((a, b) => b.score - a.score || dias(b.id) - dias(a.id) || nome(a, b));
+  const med = cands.length ? cands.reduce((s, c) => s + o.minDe(c.id), 0) / cands.length : 15;
+  const maxF = Math.max(1, Math.ceil(Math.max(1, Math.round(o.orcamento / med)) / 2));
+  let rest = o.orcamento; const out = [], usados = new Set();
+  const pega = (c, f) => { const mn = Math.min(o.minDe(c.id), Math.floor(rest)); if (mn < 5 || usados.has(c.id)) return false; usados.add(c.id); out.push({ id: c.id, minutos: mn, retomar: f }); rest -= mn; return true; };
+  let nf = 0; for (const c of forcadas) { if (nf >= maxF) break; if (pega(c, true)) nf++; }
+  for (const c of livres) { if (rest < 5) break; pega(c, false); }
+  return out;
+}
+/** Prévia (dia 0) e projeção dos próximos dias. Os dias futuros não simulam respostas: o que foi previsto num dia só deixa de ser candidato nos seguintes (marca em memória).
+    cfg: {mats, dia, dias, meta, feito, minDe(id), ult:Map, over(dia)→[ids]|null} */
+export function projetar(cen, cfg) {
+  const fora = new Map(cfg.mats.map(m => [m.id, new Set()])), ult = new Map(cfg.ult), res = [];
+  for (let i = 0; i < (cfg.dias || 1); i++) {
+    const d = cfg.dia + i, restante = i === 0 ? Math.max(0, cfg.meta - cfg.feito) : cfg.meta, voluntario = restante <= 0, forcado = cfg.over && cfg.over(d);
+    const cands = [];
+    for (const m of cfg.mats) {
+      const c = cen.get(m.id), { ctx, plano } = planejarMateria(c, cfg.minDe(m.id), { dia: d, fora: fora.get(m.id) }), r = resumirPlano(ctx, plano);
+      if (r.itens) cands.push({ id: m.id, nome: m.nome, score: r.score });
+    }
+    const escolha = forcado ? forcado.filter(id => cen.has(id)).map(id => ({ id, minutos: cfg.minDe(id), retomar: false }))
+      : escolherMaterias(cands, { orcamento: voluntario ? 30 : restante, dia: d, ult, minDe: cfg.minDe });
+    const itens = escolha.map(e => {
+      const c = cen.get(e.id), { ctx, plano } = planejarMateria(c, e.minutos, { dia: d, fora: fora.get(e.id) }), r = resumirPlano(ctx, plano);
+      plano.itens.forEach(it => fora.get(e.id).add(it.k)); ult.set(e.id, d);
+      return { id: e.id, nome: c.m.nome, minutos: e.minutos, retomar: e.retomar, modulos: r.modulos, nItens: r.itens, score: r.score };
+    });
+    res.push({ dia: d, voluntario, personalizado: !!forcado, minutos: itens.reduce((s, x) => s + x.minutos, 0), itens });
+  }
+  return res;
+}
+export const chaveDia = d => "pref:cr:" + new Date(d * 86400000).toISOString().slice(0, 10);   // personalização de um dia do cronograma
