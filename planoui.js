@@ -3,7 +3,7 @@
 import * as DB from "./db.js";
 import { today } from "./srs.js";
 import * as SS from "./sessao.js";
-import { cartaoMateria, sobrescrita } from "./inicio.js";
+import { cartaoMateria, sobrescrita, avisoMeta, alemDe } from "./inicio.js";
 
 export const diaDeISO = iso => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso || ""); return m ? Math.floor(Date.UTC(+m[1], +m[2] - 1, +m[3]) / 86400000) : null; };
 export const isoDeDia = d => new Date(d * 86400000).toISOString().slice(0, 10);
@@ -55,11 +55,12 @@ async function cronograma(H, abrir) {
   try {
     const mats = mats2.map(M => ({ id: M.id, nome: M.nome, Mt: M }));
     const [cen, res] = await Promise.all([SS.carregarCenario({ mats, dia: hoje, limite: H.limite(), nMaterias: H.nMateriasG2() }), SS.resumoInicio()]);
-    dias = SS.projetar(cen, { mats, dia: hoje, dias: 7, meta, feito: res.minutos, minDe, ult: res.ult, over: d => sobrescrita(PREF, d) });
+    dias = SS.projetar(cen, { mats, dia: hoje, dias: 7, meta, feito: res.minutos, minDe, ult: res.ult, over: d => sobrescrita(PREF, d), alem: alemDe(PREF) });
   } catch (e) { box.innerHTML = `<h2>Próximos 7 dias</h2><p class="hint">Não foi possível montar a visão agora. O restante do Plano continua funcionando.</p>`; return; }
   box.innerHTML = `<h2>Próximos 7 dias</h2><p class="hint">Uma estimativa leve, só para você se organizar. Ela se ajusta ao que você realmente estudar, e você escolhe o que fazer em cada dia.</p>` + dias.map((d, i) => `<details class="dia" data-d="${d.dia}" ${i === 0 || d.dia === abrir ? "open" : ""}><summary><b>${esc(SS.rotuloDia(d.dia, hoje))}</b> · ${d.itens.length ? `${d.minutos} min` : "livre"}${i > 0 ? " <small>(estimativa)</small>" : d.voluntario ? " <small>(meta cumprida; continuar é opcional)</small>" : ""}<span class="dnm">${esc(d.itens.map(x => x.nome).join(" · "))}</span></summary>
     ${d.itens.length ? d.itens.map(x => cartaoMateria(x, H, { semBotoes: true })).join("") : `<p class="hint">Nada pede revisão neste dia. Estude o que preferir.</p>`}
-    ${d.personalizado ? `<p class="hint">Dia personalizado por você.</p>` : ""}<div class="hrow"><button class="sec" data-pers="${d.dia}">Personalizar</button>${d.personalizado ? `<button class="sec" data-auto="${d.dia}">Voltar ao automático</button>` : ""}</div><div class="dped" id="dp${d.dia}" hidden></div></details>`).join("");
+    ${d.personalizado ? `<p class="hint">Dia personalizado por você.</p>` : ""}${avisoMeta(d, esc)}<div class="hrow"><button class="sec" data-pers="${d.dia}">Personalizar</button>${d.personalizado ? `<button class="sec" data-auto="${d.dia}">Voltar ao automático</button>` : ""}</div><div class="dped" id="dp${d.dia}" hidden></div></details>`).join("");
+  box.querySelectorAll("[data-alem]").forEach(b => b.onclick = () => { H.setPref(SS.chaveAlem(+b.dataset.alem), b.dataset.v === "1" ? true : null); cronograma(H, +b.dataset.alem); });
   box.querySelectorAll("[data-auto]").forEach(b => b.onclick = () => { H.setPref(SS.chaveDia(+b.dataset.auto), null); cronograma(H, +b.dataset.auto); });
   box.querySelectorAll("[data-pers]").forEach(b => b.onclick = () => {
     const dia = +b.dataset.pers, d = dias.find(x => x.dia === dia), sel = new Set(d.itens.map(x => x.id)), el = $("dp" + dia);

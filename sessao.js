@@ -242,7 +242,7 @@ export async function resumoInicio(dia = today()) {
    Usam exatamente montarCtx/planejarSessao: nada aqui grava memória, agenda, respostas ou progresso. */
 export const DIAS_RETORNO_MATERIA = 7;       // uma matéria sem prática há 7 dias ou mais volta a ser sugerida (garantia de retorno entre matérias)
 export const MOTIVOS = { hoje: "Recomendado para hoje", recente: "Teoria estudada recentemente", revisar: "Momento de revisar", reforco: "Reforço recomendado",
-  novo: "Conteúdo ainda não apresentado", consolidado: "Conhecimento consolidado", alta: "Alta incidência na VUNESP", retomar: "Boa hora de retomar esta matéria" };
+  novo: "Conteúdo ainda não apresentado", consolidado: "Conhecimento consolidado", alta: "Alta incidência na VUNESP", retomar: "Boa hora de retomar esta matéria", primeira: "Matéria ainda sem prática" };
 const ORDEM_MOTIVOS = ["recente", "revisar", "reforco", "novo", "alta"];
 export const fmtDia = d => { if (d == null) return ""; const [, m, dd] = new Date(d * 86400000).toISOString().slice(0, 10).split("-"); return `${dd}/${m}`; };
 const MESES = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"], SEM = ["dom", "seg", "ter", "qua", "qui", "sex", "sáb"];
@@ -278,15 +278,20 @@ export function resumirPlano(ctx, plano) {
     if (it.tipo === "rev") m.flags.add(it.pool === "dif" ? "reforco" : "revisar");
     if (it.tipo === "nova" && !rec) m.flags.add("novo");
     if (n.inc === "alta") m.flags.add("alta");
-    pr += P.prioridade(n, ctx.dia, ctx.limite);
+    const pri = P.prioridade(n, ctx.dia, ctx.limite); pr += pri; m.pmax = Math.max(m.pmax || 0, pri);
   }
   const lista = [...mods.values()].sort((a, b) => a.id < b.id ? -1 : 1);
-  lista.forEach(m => { m.motivos = ORDEM_MOTIVOS.filter(k => m.flags.has(k)); });
-  return { modulos: lista, itens: plano.itens.length, score: pr / Math.max(plano.seg / 60, 1) };
+  lista.forEach(m => {
+    m.motivos = ORDEM_MOTIVOS.filter(k => m.flags.has(k)); m.teoria = null; m.ultima = null;
+    for (const n of ctx.nucleos) if (n.mod === m.id) { if (n.teoria != null) m.teoria = n.teoria; if (n.est && n.est.ultima != null && (m.ultima == null || n.est.ultima > m.ultima)) m.ultima = n.est.ultima; }
+  });
+  // "Comece por aqui": só a prioridade do próprio plano; só quando um módulo se destaca (≥ 10% acima do segundo)
+  const ps = lista.slice().sort((a, b) => b.pmax - a.pmax), comece = ps.length > 1 && ps[0].pmax > 0 && ps[0].pmax >= ps[1].pmax * 1.1 ? ps[0].id : null;
+  return { modulos: lista, itens: plano.itens.length, score: pr / Math.max(plano.seg / 60, 1), comece };
 }
 /** Estado de cada módulo (para a escolha manual): indicadores, datas da teoria e da última prática. */
 export function estadoModulos(ctx, plano) {
-  const pl = new Map(resumirPlano(ctx, plano).modulos.map(m => [m.id, m])), out = new Map();
+  const rp = resumirPlano(ctx, plano), pl = new Map(rp.modulos.map(m => [m.id, Object.assign(m, { comece: rp.comece === m.id })])), out = new Map();
   for (const n of ctx.nucleos) {
     let e = out.get(n.mod); if (!e) out.set(n.mod, e = { id: n.mod, total: 0, nunca: 0, vencidos: 0, dif: 0, baixaR: 0, teoria: n.teoria, ultima: null, inc: n.inc ? { nivel: n.inc, natureza: n.incNat } : null, plano: pl.get(n.mod) || null });
     e.total++;
@@ -311,9 +316,10 @@ export function estadoModulos(ctx, plano) {
 }
 /** Escolhe as matérias do dia: urgência agregada por minuto; matérias paradas há ≥ 7 dias têm garantia de retorno (no máximo metade das vagas). */
 export function escolherMaterias(cands, o) {
-  const dias = id => o.ult.has(id) ? o.dia - o.ult.get(id) : 1e9, nome = (a, b) => a.nome.localeCompare(b.nome, "pt-BR");
-  const forcadas = cands.filter(c => dias(c.id) >= DIAS_RETORNO_MATERIA).sort((a, b) => dias(b.id) - dias(a.id) || nome(a, b));
-  const livres = cands.slice().sort((a, b) => b.score - a.score || dias(b.id) - dias(a.id) || nome(a, b));
+  const nunca = id => o.nunca ? o.nunca(id) : !o.ult.has(id), dias = id => o.ult.has(id) ? o.dia - o.ult.get(id) : 0, nome = (a, b) => a.nome.localeCompare(b.nome, "pt-BR");
+  // garantia de retorno só para quem JÁ foi praticada e está parada; matéria sem histórico não tem "retorno": compete pela urgência (nada de ordem alfabética)
+  const forcadas = cands.filter(c => !nunca(c.id) && dias(c.id) >= DIAS_RETORNO_MATERIA).sort((a, b) => dias(b.id) - dias(a.id) || nome(a, b));
+  const livres = cands.slice().sort((a, b) => b.score - a.score || nome(a, b));
   const med = cands.length ? cands.reduce((s, c) => s + o.minDe(c.id), 0) / cands.length : 15;
   const maxF = Math.max(1, Math.ceil(Math.max(1, Math.round(o.orcamento / med)) / 2));
   let rest = o.orcamento; const out = [], usados = new Set();
@@ -325,23 +331,37 @@ export function escolherMaterias(cands, o) {
 /** Prévia (dia 0) e projeção dos próximos dias. Os dias futuros não simulam respostas: o que foi previsto num dia só deixa de ser candidato nos seguintes (marca em memória).
     cfg: {mats, dia, dias, meta, feito, minDe(id), ult:Map, over(dia)→[ids]|null} */
 export function projetar(cen, cfg) {
-  const fora = new Map(cfg.mats.map(m => [m.id, new Set()])), ult = new Map(cfg.ult), res = [];
+  const fora = new Map(cfg.mats.map(m => [m.id, new Set()])), ult = new Map(), res = [], tem = new Set();
+  for (const m of cfg.mats) {   // última prática de cada matéria: do que está gravado nos núcleos (não só da janela de 28 dias)
+    let u = null, algum = false; for (const n of cen.get(m.id).ctx0.nucleos) if (n.est) { algum = true; if (n.est.ultima != null && (u == null || n.est.ultima > u)) u = n.est.ultima; }
+    const r = cfg.ult.get(m.id); if (r != null && (u == null || r > u)) u = r;
+    if (u != null) ult.set(m.id, u); if (algum || r != null) tem.add(m.id);
+  }
+  const nunca = id => !tem.has(id) && !ult.has(id);
   for (let i = 0; i < (cfg.dias || 1); i++) {
-    const d = cfg.dia + i, restante = i === 0 ? Math.max(0, cfg.meta - cfg.feito) : cfg.meta, voluntario = restante <= 0, forcado = cfg.over && cfg.over(d);
+    const d = cfg.dia + i, restante = i === 0 ? Math.max(0, cfg.meta - cfg.feito) : cfg.meta, voluntario = restante < 5, forcado = cfg.over && cfg.over(d), alem = !!(cfg.alem && cfg.alem(d));
     const cands = [];
     for (const m of cfg.mats) {
       const c = cen.get(m.id), { ctx, plano } = planejarMateria(c, cfg.minDe(m.id), { dia: d, fora: fora.get(m.id) }), r = resumirPlano(ctx, plano);
       if (r.itens) cands.push({ id: m.id, nome: m.nome, score: r.score });
     }
-    const escolha = forcado ? forcado.filter(id => cen.has(id)).map(id => ({ id, minutos: cfg.minDe(id), retomar: false }))
-      : escolherMaterias(cands, { orcamento: voluntario ? 30 : restante, dia: d, ult, minDe: cfg.minDe });
+    let escolha, pedido = 0, ajustado = false;
+    if (forcado) {   // personalizado: respeita o que falta da meta, a não ser que a pessoa escolha ultrapassar (ou a meta já tenha sido cumprida)
+      let rest = alem || voluntario ? Infinity : restante; escolha = [];
+      for (const id of forcado.filter(id => cen.has(id))) {
+        const q = cfg.minDe(id); pedido += q; const mn = Math.min(q, Math.floor(rest));
+        if (mn < 5) { ajustado = true; continue; } if (mn < q) ajustado = true; escolha.push({ id, minutos: mn, retomar: false }); rest -= mn;
+      }
+    } else escolha = escolherMaterias(cands, { orcamento: voluntario ? 30 : restante, dia: d, ult, nunca, minDe: cfg.minDe });
     const itens = escolha.map(e => {
-      const c = cen.get(e.id), { ctx, plano } = planejarMateria(c, e.minutos, { dia: d, fora: fora.get(e.id) }), r = resumirPlano(ctx, plano);
+      const c = cen.get(e.id), { ctx, plano } = planejarMateria(c, e.minutos, { dia: d, fora: fora.get(e.id) }), r = resumirPlano(ctx, plano), prim = nunca(e.id), parada = ult.has(e.id) ? d - ult.get(e.id) : null;
       plano.itens.forEach(it => fora.get(e.id).add(it.k)); ult.set(e.id, d);
-      return { id: e.id, nome: c.m.nome, minutos: e.minutos, retomar: e.retomar, modulos: r.modulos, nItens: r.itens, score: r.score };
+      return { id: e.id, nome: c.m.nome, minutos: e.minutos, retomar: e.retomar && !prim, nunca: prim, diasParada: parada, modulos: r.modulos, comece: r.comece, nItens: r.itens, score: r.score };
     });
-    res.push({ dia: d, voluntario, personalizado: !!forcado, minutos: itens.reduce((s, x) => s + x.minutos, 0), itens });
+    const minutos = itens.reduce((s, x) => s + x.minutos, 0);
+    res.push({ dia: d, voluntario, personalizado: !!forcado, minutos, itens, restante, ajustado: !!forcado && ajustado && !alem, pedido, alem: !!forcado && alem && !voluntario ? Math.max(0, pedido - restante) : 0 });
   }
   return res;
 }
+export const chaveAlem = d => "pref:cra:" + new Date(d * 86400000).toISOString().slice(0, 10);   // "ultrapassar a meta" neste dia (escolha explícita)
 export const chaveDia = d => "pref:cr:" + new Date(d * 86400000).toISOString().slice(0, 10);   // personalização de um dia do cronograma

@@ -272,7 +272,7 @@ mark.df{background:var(--mark);color:inherit;border-radius:3px;padding:0 2px}
 .smod{margin:3px 0 0;font-size:14px;line-height:1.35;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.smod b{color:var(--pen);margin-right:2px}
 .schips{margin:6px 0 2px;display:flex;flex-wrap:wrap;gap:4px 6px}
 .mch2{display:inline-block;font:600 12px/1.2 var(--f);padding:3px 8px;border-radius:999px;background:var(--soft);color:var(--ink)}
-.mch2.k-alta{box-shadow:inset 0 0 0 1px var(--pen);color:var(--pen)}.mch2.k-retomar{box-shadow:inset 0 0 0 1px var(--green);color:var(--green)}
+.mch2.k-alta{box-shadow:inset 0 0 0 1px var(--pen);color:var(--pen)}.mch2.k-primeira,.mch2.k-retomar{box-shadow:inset 0 0 0 1px var(--green);color:var(--green)}
 .sug .sdt{border-top:1px solid var(--rule);margin-top:6px;padding-top:2px}
 .sug .sdt>summary,.ming>summary{cursor:pointer;font:600 13px var(--f);color:var(--muted);padding:8px 0;list-style:none;min-height:24px}
 .sug .sdt>summary::-webkit-details-marker,.ming>summary::-webkit-details-marker{display:none}
@@ -294,3 +294,8 @@ mark.df{background:var(--mark);color:inherit;border-radius:3px;padding:0 2px}
 .box .ming>summary,.box .sdt>summary{font:600 13px var(--f);color:var(--muted);padding:6px 0}.box details.ming,.box details.sdt{border-top:0}.box .sdt{border-top:1px solid var(--rule)}
 .box .mrow .ming{padding:0}
 .dia>summary{display:block}.dia .dnm{display:block;margin-top:2px}
+/* 1.2.1 (ajustes finais): nomes completos, "Comece por aqui", parte de tema de alta incidência, aviso de meta */
+.smod{white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere}
+.dia .dnm{white-space:normal;overflow:visible;text-overflow:clip}
+.aqui{font:600 12px var(--f);color:var(--pen)}.parte{display:block;font-size:12.5px;color:var(--muted)}
+.aviso .lnk{background:none;border:0;padding:0;margin-left:4px;font:inherit;color:var(--pen);text-decoration:underline;min-height:0}
