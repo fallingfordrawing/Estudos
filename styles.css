@@ -297,5 +297,5 @@ mark.df{background:var(--mark);color:inherit;border-radius:3px;padding:0 2px}
 /* 1.2.1 (ajustes finais): nomes completos, "Comece por aqui", parte de tema de alta incidência, aviso de meta */
 .smod{white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere}
 .dia .dnm{white-space:normal;overflow:visible;text-overflow:clip}
-.aqui{font:600 12px var(--f);color:var(--pen)}.parte{display:block;font-size:12.5px;color:var(--muted)}
+.aqui{display:inline-block;font:600 12px/1.5 var(--f);color:var(--pen);border:1px solid var(--pen);border-radius:999px;padding:0 9px;white-space:nowrap}.aqui::before{content:"▸ "}.smod .aqui,.sdet .aqui{display:block;width:fit-content;margin:3px 0 2px}.parte{display:block;font-size:12.5px;color:var(--muted)}
 .aviso .lnk{background:none;border:0;padding:0;margin-left:4px;font:inherit;color:var(--pen);text-decoration:underline;min-height:0}
