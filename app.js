@@ -8,7 +8,7 @@ import { viewInicio } from "./inicio.js";
 import { viewPlano, ajustesHTML, bindAjustes, diaDeISO } from "./planoui.js";
 import * as EU from "./estatui.js";
 
-export const APP_VERSION = "1.2.0";
+export const APP_VERSION = "1.2.1";
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const fmt = s => esc(s).replace(/\*\*(.+?)\*\*/g, "<mark>$1</mark>").replace(/\n/g, "<br>");
@@ -359,6 +359,7 @@ async function viewManage(open) {
   ${sec("ajustes", "Aparência e estudo", ajustesHTML(H))}
   ${sec("armaz", "Armazenamento e funcionamento offline", `<div id="armazOut"><p>Verificando…</p></div><div class="hrow"><button id="btPersist">Pedir armazenamento persistente</button></div>`)}
   ${sec("lacunas", "Importar lacunas (banco JSON)", `<p>Escolha um ou mais arquivos do banco (por exemplo <span class="mono">penal.json</span>). Você vê um resumo antes de confirmar. Pode importar de novo o mesmo arquivo: nada é duplicado.</p><div class="hrow"><button class="pri" id="btLac">Escolher arquivos do banco</button></div><div id="lacOut"></div>`)}
+  ${sec("incid", "Incidência VUNESP dos módulos", `<p>Arquivo <span class="mono">tj-incidencia</span>: mostra, em cada módulo, o quanto o tema costuma cair na VUNESP. Só preenche esse dado nos módulos já importados; atividades, progresso e memória não são tocados. Importe depois dos bancos. Pode repetir sem problema.</p><div class="hrow"><button class="pri" id="btInc">Escolher arquivo de incidência</button></div><div id="incOut"></div>`)}
   ${sec("hist", "Histórico de desempenho", `<p><b>Importar</b> históricos exportados dos artefatos antigos ou deste app (vários de uma vez). Progresso mais novo nunca é substituído por um mais antigo; quando não dá para saber qual vale, o app pergunta.</p><div class="hrow"><button class="pri" id="btHist">Escolher históricos</button></div><div id="histOut"></div>
     <p style="margin-top:14px"><b>Exportar</b> o histórico (só o progresso, sem as lacunas).</p><select id="selHist"><option value="">Todas as matérias</option>${opts}</select><div class="hrow"><button id="btHistEx">Preparar arquivo de histórico</button></div><div id="histExOut"></div>`)}
   ${sec("indice", "Índice das lacunas (para o Projeto do Claude)", `<p>Gera o <span class="mono">INDICE_LACUNAS.json</span> com o que existe hoje neste aparelho: matérias, módulos, assuntos, artigos, partes, contagens, próximos códigos livres e a lista resumida de cada lacuna (código, assunto, artigo, parte, tipo, resposta e frase). Serve para o Claude evitar lacunas repetidas sem abrir os bancos inteiros. Não contém seu progresso.</p><div class="hrow"><button class="pri" id="btIdx">Preparar índice</button></div><div id="idxOut"></div>`)}
@@ -377,6 +378,7 @@ async function viewManage(open) {
   Object.entries(lazy).forEach(([k, f]) => { const d = $("d_" + k); d.addEventListener("toggle", () => { if (d.open) f(); }); if (d.open) f(); });
   $("btPersist").onclick = async () => { const r = navigator.storage && navigator.storage.persist ? await navigator.storage.persist().catch(() => false) : false; armazInfo(r); };
   $("btLac").onclick = () => pegarArquivos(true, fs => planLacunas(fs));
+  $("btInc").onclick = () => pegarArquivos(true, fs => planInc(fs));
   $("btHist").onclick = () => pegarArquivos(true, fs => planHist(fs));
   $("btHistEx").onclick = e => ocupado(e.target, async () => { const m = $("selHist").value; const o = await X.exportarHistorico(m || null); const nome = `historico-${m || "todas"}-${stamp()}.json`; oferecer($("histExOut"), nome, o, m ? null : () => marcarBackup(false)); });
   $("btBk").onclick = e => ocupado(e.target, async () => { const o = await X.criarBackup(APP_VERSION); oferecer($("bkOut"), `backup-estudos-tj-${stamp()}.json`, o, () => marcarBackup(true)); });
@@ -435,6 +437,26 @@ async function planLacunas(fs) {
     let r = "";
     for (const p of planos) { try { const x = await X.aplicarLacunas(p); r += `<p class="ok">${esc(p.arquivo)}: ${x.novas} novas, ${x.atualizadas} atualizadas, ${x.restauradas} restauradas, ${x.arquivadas} arquivadas${x.progressoAliases ? `, ${x.progressoAliases} progressos migrados de códigos antigos` : ""}${x.orfaosResolvidos ? `, ${x.orfaosResolvidos} registros órfãos reencontrados` : ""}${x.orfaosEmConflito ? `, <span class="er">${x.orfaosEmConflito} órfãos em conflito (resolva em Registros órfãos)</span>` : ""}${x.opEditadas + x.opArquivadas + x.opRestauradas ? `; operações: ${x.opEditadas} editadas, ${x.opArquivadas} arquivadas, ${x.opRestauradas} restauradas` : ""}.</p>`; } catch (e) { r += `<p class="er">${esc(p.arquivo)}: nada foi gravado — ${esc(e.message)}</p>`; } }
     await loadAll(); pedirPersist(); out.innerHTML = r;
+  });
+}
+async function planInc(fs) {
+  const out = $("incOut"); out.innerHTML = "<p>Lendo…</p>"; const planos = []; let h = "";
+  for (const f of fs) {
+    if (f.erro) { h += `<div class="banner err"><b>${esc(f.nome)}</b>${esc(f.erro)}</div>`; continue; }
+    try { planos.push(await X.planejarIncidencia(f.obj, f.nome)); } catch (e) { h += `<div class="banner err"><b>${esc(f.nome)}</b>${esc(e.message)}</div>`; }
+  }
+  for (const p of planos) {
+    h += `<h3>${esc(p.arquivo)}</h3><table class="rep"><tr><th colspan="2">Resumo</th></tr><tr><td>Módulos a preencher</td><td class="n">${Object.values(p.porMateria).reduce((a, P) => a + P.novos.length, 0)}</td></tr><tr><td>Módulos a atualizar</td><td class="n">${Object.values(p.porMateria).reduce((a, P) => a + P.atualizados.length, 0)}</td></tr><tr><td>Já iguais</td><td class="n">${Object.values(p.porMateria).reduce((a, P) => a + P.iguais, 0)}</td></tr></table>`;
+    if (p.semMateria.length) h += `<p class="hint">Matérias ainda não importadas (importe os bancos antes): ${esc(p.semMateria.join(", "))}.</p>`;
+    const sm = Object.values(p.porMateria).flatMap(P => P.semModulo.map(m => P.id + ":" + m)); if (sm.length) h += `<p class="hint">Módulos que ainda não existem no aparelho serão ignorados: ${esc(sm.join(", "))}.</p>`;
+    if (p.invalidos.length) h += `<div class="banner err"><b>${p.invalidos.length} entradas com erro não serão aplicadas:</b></div>` + p.invalidos.slice(0, 8).map(x => `<p><span class="mono">${esc(x.id || "?")}</span> — ${esc(x.erro)}</p>`).join("");
+  }
+  if (planos.some(p => p.total)) h += `<div class="hrow"><button class="pri" id="incGo">Confirmar</button><button id="incNo">Cancelar</button></div>`;
+  out.innerHTML = h || "<p>Nada a importar.</p>";
+  if ($("incNo")) $("incNo").onclick = () => out.innerHTML = "";
+  if ($("incGo")) $("incGo").onclick = e => ocupado(e.target, async () => {
+    let r = ""; for (const p of planos) { try { const x = await X.aplicarIncidencia(p); r += `<p class="ok">${esc(p.arquivo)}: ${x.novos} módulos preenchidos, ${x.atualizados} atualizados.</p>`; } catch (er) { r += `<p class="er">${esc(p.arquivo)}: ${esc(er.message)}</p>`; } }
+    await loadAll(); out.innerHTML = r;
   });
 }
 async function planHist(fs) {

@@ -2,6 +2,8 @@
 // O restante do Plano (cobertura, déficit, sugestões) é da 4.5.
 import * as DB from "./db.js";
 import { today } from "./srs.js";
+import * as SS from "./sessao.js";
+import { cartaoMateria, sobrescrita, avisoMeta, alemDe } from "./inicio.js";
 
 export const diaDeISO = iso => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso || ""); return m ? Math.floor(Date.UTC(+m[1], +m[2] - 1, +m[3]) / 86400000) : null; };
 export const isoDeDia = d => new Date(d * 86400000).toISOString().slice(0, 10);
@@ -14,7 +16,7 @@ export async function viewPlano(H) {
   const { $, esc, MATS, PREF } = H, hoje = today();
   const linhas = await DB.getAll("estudos"), E = new Map(linhas.map(r => [r.k, r]));
   const prova = PREF.get("pref:prova") || "", dias = prova ? diaDeISO(prova) - hoje : null;
-  let h = `<div class="box"><h2>Meta e prova</h2>
+  let h = `<div class="box" id="cro" hidden></div><div class="box"><h2>Meta e prova</h2>
     <label class="pl">Meta diária<span><input id="pMeta" type="number" inputmode="numeric" min="10" max="600" step="5" value="${num(PREF.get("pref:meta"), 10, 600, 60)}"> min</span></label>
     <label class="pl">Data da prova<span><input id="pProva" type="date" value="${esc(prova)}"></span></label>
     <p class="hint">${dias != null && dias >= 0 ? "A data da prova ajusta o ritmo do planejamento." : "Sem a data da prova, o planejamento usa o ritmo normal."} Tudo fica só neste aparelho.</p></div>
@@ -28,6 +30,7 @@ export async function viewPlano(H) {
     }).join("")}</details>`;
   }
   $("view").innerHTML = h + `</div>`;
+  cronograma(H);
   $("pMeta").onchange = e => { const v = num(e.target.value, 10, 600, 60); e.target.value = v; H.setPref("pref:meta", v); };
   $("pProva").onchange = e => { const v = diaDeISO(e.target.value) != null ? e.target.value : ""; H.setPref("pref:prova", v); };
   $("view").querySelectorAll(".pMin").forEach(i => i.onchange = () => { const v = num(i.value, 5, 180, 15); i.value = v; H.setPref("pref:min:" + i.dataset.m, v); });
@@ -38,6 +41,33 @@ export async function viewPlano(H) {
       try { const ant = (await DB.get("estudos", k)) || {}; await DB.run(["estudos"], t => t.put("estudos", Object.assign({}, ant, { k, materia: k.slice(0, k.indexOf(":")), teoria, precisao: teoria == null ? null : "exata" }))); } catch (e) { alert("Não consegui salvar: " + (e.message || e)); }
     };
     sel.onchange = salvar; dt.onchange = salvar;
+  });
+}
+
+
+/** 1.2.1 — Próximos 7 dias: o mesmo planejador, sem simular respostas. Os dias futuros são estimativas e se ajustam ao estudo real. */
+async function cronograma(H, abrir) {
+  const { $, esc, MATS, PREF } = H, box = $("cro"); if (!box) return;
+  const mats2 = [...MATS.values()].filter(M => (H.G2N.get(M.id) || 0) > 0); if (!mats2.length) return;
+  const hoje = today(), meta = num(PREF.get("pref:meta"), 10, 600, 60), minDe = id => num(PREF.get("pref:min:" + id), 5, 180, 15);
+  box.hidden = false; box.innerHTML = `<h2>Próximos 7 dias</h2><p class="hint">Calculando…</p>`;
+  let dias;
+  try {
+    const mats = mats2.map(M => ({ id: M.id, nome: M.nome, Mt: M }));
+    const [cen, res] = await Promise.all([SS.carregarCenario({ mats, dia: hoje, limite: H.limite(), nMaterias: H.nMateriasG2() }), SS.resumoInicio()]);
+    dias = SS.projetar(cen, { mats, dia: hoje, dias: 7, meta, feito: res.minutos, minDe, ult: res.ult, over: d => sobrescrita(PREF, d), alem: alemDe(PREF) });
+  } catch (e) { box.innerHTML = `<h2>Próximos 7 dias</h2><p class="hint">Não foi possível montar a visão agora. O restante do Plano continua funcionando.</p>`; return; }
+  box.innerHTML = `<h2>Próximos 7 dias</h2><p class="hint">Uma estimativa leve, só para você se organizar. Ela se ajusta ao que você realmente estudar, e você escolhe o que fazer em cada dia.</p>` + dias.map((d, i) => `<details class="dia" data-d="${d.dia}" ${i === 0 || d.dia === abrir ? "open" : ""}><summary><b>${esc(SS.rotuloDia(d.dia, hoje))}</b> · ${d.itens.length ? `${d.minutos} min` : "livre"}${i > 0 ? " <small>(estimativa)</small>" : d.voluntario ? " <small>(meta cumprida; continuar é opcional)</small>" : ""}<span class="dnm">${esc(d.itens.map(x => x.nome).join(" · "))}</span></summary>
+    ${d.itens.length ? d.itens.map(x => cartaoMateria(x, H, { semBotoes: true })).join("") : `<p class="hint">Nada pede revisão neste dia. Estude o que preferir.</p>`}
+    ${d.personalizado ? `<p class="hint">Dia personalizado por você.</p>` : ""}${avisoMeta(d, esc)}<div class="hrow"><button class="sec" data-pers="${d.dia}">Personalizar</button>${d.personalizado ? `<button class="sec" data-auto="${d.dia}">Voltar ao automático</button>` : ""}</div><div class="dped" id="dp${d.dia}" hidden></div></details>`).join("");
+  box.querySelectorAll("[data-alem]").forEach(b => b.onclick = () => { H.setPref(SS.chaveAlem(+b.dataset.alem), b.dataset.v === "1" ? true : null); cronograma(H, +b.dataset.alem); });
+  box.querySelectorAll("[data-auto]").forEach(b => b.onclick = () => { H.setPref(SS.chaveDia(+b.dataset.auto), null); cronograma(H, +b.dataset.auto); });
+  box.querySelectorAll("[data-pers]").forEach(b => b.onclick = () => {
+    const dia = +b.dataset.pers, d = dias.find(x => x.dia === dia), sel = new Set(d.itens.map(x => x.id)), el = $("dp" + dia);
+    if (!el.hidden) { el.hidden = true; return; }
+    el.innerHTML = `<p class="hint">Marque as matérias deste dia (o tempo de cada uma é o definido em “Minutos por matéria”).</p>` + mats2.map(M => `<label class="pkc"><input type="checkbox" value="${esc(M.id)}" ${sel.has(M.id) ? "checked" : ""}> <span>${esc(M.nome)}</span></label>`).join("") + `<div class="hrow"><button class="pri">Salvar</button></div>`;
+    el.hidden = false;
+    el.querySelector("button").onclick = () => { const v = [...el.querySelectorAll("input:checked")].map(x => x.value); H.setPref(SS.chaveDia(dia), v.length ? v : null); cronograma(H, dia); };
   });
 }
 

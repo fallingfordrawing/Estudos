@@ -3,9 +3,9 @@
 import * as DB from "./db.js";
 import { mergeAlias, migrateV3, today, hash } from "./srs.js";
 
-export const FORMATOS = { lacunas: "tj-lacunas", correcoes: "tj-correcoes", historico: "tj-historico", backup: "tj-backup" };
+export const FORMATOS = { lacunas: "tj-lacunas", correcoes: "tj-correcoes", historico: "tj-historico", backup: "tj-backup", incidencia: "tj-incidencia" };
 // Versão de cada formato que este app conhece (1.2.0: banco de lacunas e backup passam a ter a versão 2; v1 continua aceita)
-export const VF = { lacunas: 2, correcoes: 1, historico: 1, backup: 2, indice: 1 };
+export const VF = { lacunas: 2, correcoes: 1, historico: 1, backup: 2, indice: 1, incidencia: 1 };
 export const VERSAO_FORMATO = 1; // formatos que continuam na versão 1 (histórico, correções, índice)
 const MAX_TXT = 6000;
 const RX_MAT = /^[a-z0-9][a-z0-9-]{0,39}$/;
@@ -170,7 +170,9 @@ function mesclarMat(atual, novo) {
   const r = Object.assign({}, atual, novo);
   for (const k of ["tipos", "modulos", "assuntos", "artigos"]) {
     if (!atual[k] && !novo[k]) continue;
-    const map = new Map(); (atual[k] || []).forEach(x => map.set(x.id, x)); (novo[k] || []).forEach(x => map.set(x.id, x));
+    const map = new Map(); (atual[k] || []).forEach(x => map.set(x.id, x));
+    // 1.2.1: a incidência VUNESP do módulo só muda por atualização explícita (arquivo com `incidencia` válida); um banco sem ela não a apaga
+    (novo[k] || []).forEach(x => { const a = map.get(x.id); map.set(x.id, k === "modulos" && a && a.incidencia && x.incidencia === undefined ? Object.assign({}, x, { incidencia: a.incidencia }) : x); });
     r[k] = [...map.values()];
   }
   r.aliases = Object.assign({}, atual.aliases || {}, novo.aliases || {});
@@ -202,6 +204,7 @@ function registrar(t, tipo, resumo) { t.add("registro", { quando: new Date().toI
 
 /* ---------------- 1. importar banco de lacunas ---------------- */
 export async function planejarLacunas(o, nomeArquivo) {
+  if (detectar(o) === FORMATOS.incidencia) throw new Error("Este arquivo é de incidência VUNESP (tj-incidencia). Use Gerenciamento › Incidência VUNESP dos módulos.");
   if (detectar(o) !== FORMATOS.lacunas) throw new Error("Este arquivo não é um banco de lacunas (formato tj-lacunas).");
   if ((o.versaoFormato || 0) > VF.lacunas) throw new Error(`Banco feito para uma versão mais nova do app (formato ${o.versaoFormato}). Atualize o app antes.`);
   if (!Array.isArray(o.materias) || !Array.isArray(o.lacunas)) throw new Error("Banco sem as listas “materias” e “lacunas”.");
@@ -616,6 +619,63 @@ export async function restaurarPonto(n, opcoes = {}) {
     registrar(t, "voltar-ponto", { ponto: r.criadoEm, motivo: r.motivo });
   });
   await podarRecuperacao(6);
+}
+
+/* ---------------- 4b. incidência VUNESP dos módulos (1.2.1) ---------------- */
+// Arquivo `tj-incidencia`: só preenche `modulos[].incidencia` de matérias já importadas. Não toca em atividades, progresso, memória ou ids.
+const CORRESP = ["equivalente", "abrange", "contido"];
+export function validarIncidencia(i) {
+  if (!i || typeof i !== "object" || Array.isArray(i)) return "incidência ausente";
+  if (!RELEV.includes(i.nivel)) return "nível deve ser alta, media ou baixa";
+  if (!NATUREZA.includes(i.natureza)) return "natureza deve ser dado ou inferencia";
+  if (!str(i.fonte, 300) || !i.fonte.trim()) return "fonte ausente";
+  if (i.pct !== undefined || i.percentual !== undefined) return "percentual no nível do módulo não é permitido";
+  if (i.temas !== undefined) {
+    if (!Array.isArray(i.temas) || i.temas.length > 12) return "temas inválidos";
+    for (const t of i.temas) {
+      if (!t || !str(t.rotulo, 300) || !t.rotulo.trim()) return "tema sem rótulo";
+      if (t.pct !== undefined && !(typeof t.pct === "number" && t.pct > 0 && t.pct <= 100)) return "percentual do tema fora de 0–100";
+      if (t.correspondencia !== undefined && !CORRESP.includes(t.correspondencia)) return "correspondência inválida";
+    }
+  }
+  return null;
+}
+export async function planejarIncidencia(o, nomeArquivo) {
+  if (detectar(o) !== FORMATOS.incidencia) throw new Error("Este arquivo não é de incidência VUNESP (formato tj-incidencia).");
+  if ((o.versaoFormato || 0) > VF.incidencia) throw new Error("Arquivo de uma versão mais nova do app. Atualize o app antes.");
+  if (!Array.isArray(o.materias)) throw new Error("Arquivo sem a lista “materias”.");
+  const plano = { arquivo: nomeArquivo, porMateria: {}, invalidos: [], semMateria: [], total: 0 };
+  for (const m of o.materias) {
+    if (!m || !RX_MAT.test(m.id || "") || !Array.isArray(m.modulos)) { plano.invalidos.push({ id: m && m.id, erro: "matéria inválida" }); continue; }
+    const M = await DB.get("materias", m.id);
+    if (!M) { plano.semMateria.push(m.id); continue; }
+    const P = { id: m.id, nome: M.nome, novos: [], atualizados: [], iguais: 0, semModulo: [] };
+    const atuais = new Map((M.modulos || []).map(x => [x.id, x])), vistos = new Set();
+    for (const x of m.modulos) {
+      const e = !x || !RX_SUB.test(x.id || "") ? "id do módulo" : vistos.has(x.id) ? "módulo repetido" : validarIncidencia(x.incidencia);
+      if (e) { plano.invalidos.push({ id: m.id + ":" + (x && x.id), erro: e }); continue; }
+      vistos.add(x.id);
+      const a = atuais.get(x.id); if (!a) { P.semModulo.push(x.id); continue; }
+      if (a.incidencia === undefined) P.novos.push({ id: x.id, incidencia: x.incidencia });
+      else if (JSON.stringify(a.incidencia) === JSON.stringify(x.incidencia)) P.iguais++;
+      else P.atualizados.push({ id: x.id, incidencia: x.incidencia, antes: a.incidencia });
+    }
+    plano.total += P.novos.length + P.atualizados.length; plano.porMateria[m.id] = P;
+  }
+  return plano;
+}
+export async function aplicarIncidencia(plano) {
+  const ids = Object.keys(plano.porMateria), res = { novos: 0, atualizados: 0 }, antes = [], grava = [];
+  for (const id of ids) {
+    const P = plano.porMateria[id]; if (!P.novos.length && !P.atualizados.length) continue;
+    const M = await DB.get("materias", id); if (!M) continue;
+    const mapa = new Map([...P.novos, ...P.atualizados].map(x => [x.id, x.incidencia]));
+    M.modulos = (M.modulos || []).map(m => { if (!mapa.has(m.id)) return m; if (m.incidencia !== undefined) antes.push({ k: id + ":" + m.id, incidencia: m.incidencia }); return Object.assign({}, m, { incidencia: mapa.get(m.id) }); });
+    M.atualizadoEm = new Date().toISOString(); grava.push(M); res.novos += P.novos.length; res.atualizados += P.atualizados.length;
+  }
+  if (!grava.length) return res;
+  await DB.run(["materias", "registro"], t => { grava.forEach(M => t.put("materias", M)); registrar(t, "importar-incidencia", Object.assign({ arquivo: plano.arquivo, materias: grava.map(M => M.id), anteriores: antes }, res)); });
+  return res;
 }
 
 /* ---------------- 5. correções ---------------- */
