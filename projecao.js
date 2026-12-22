@@ -4,10 +4,11 @@
 import * as M from "./memoria.js";
 import * as P from "./plano.js";
 import * as SS from "./sessao.js";
+import { hash } from "./srs.js";
 
 export const METAS = Object.freeze([30, 60, 90, 120]);
 export const META_MAX = 240;                 // além de 4 h por dia o tempo necessário não é procurado
-export const INTEGRAL = 0.995;               // cobertura "integral": sobra menos de 1 em 200
+export const INTEGRAL = 1;                   // "todos" e "integral" só com 100% apresentado: um único conhecimento de fora já não conta
 export const NIVEIS = Object.freeze([
   { id: "alta100", nome: "Todos os de relevância alta", rels: ["alta"], alvo: INTEGRAL },
   { id: "am80", nome: "80% dos de relevância alta e média", rels: ["alta", "media"], alvo: 0.8 },
@@ -43,6 +44,13 @@ export function desempenho(rows, rel) {
     seg: m => { const x = de(m); return (x.ms.length ? media(x.ms) / 1000 * x.ms.length : 0) / (x.ms.length + 10) + sg * 10 / (x.ms.length + 10); },
     p0: m => { const x = de(m); return cl((x.ok + 6 * p0) / (x.n + 6), 0.05, 0.98); },
     confianca: rev.length < 100 || dias < 14 ? "insuficiente" : rev.length < 400 || nLonga < 100 ? "preliminar" : "boa" };
+}
+/** Assinatura de TUDO o que entra na conta: histórico, memória, atividades (relevância, módulo, texto), incidência com os temas, datas da teoria e opções.
+ *  Resultado guardado só vale enquanto ela for igual. É feita do conteúdo, não de contagens: trocar "alta" por "media" ou restaurar um backup do mesmo tamanho também muda. */
+export function assinatura(cen, rows, extra) {
+  const H = xs => hash(xs.map(x => hash(JSON.stringify(x) || "")).join()) + ":" + xs.length;
+  return JSON.stringify([extra, H(rows), [...cen].map(([id, c]) => { const mods = [...new Set(c.ctx0.nucleos.map(n => n.mod))].sort();
+    return [id, c.m.nome, H(c.base.lacs), H([...c.base.mem]), H([...c.base.teoria]), H(c.ctx0.nucleos), H(mods.map(x => [x, c.o.incDe(x) || null])), c.o.limite, c.o.nMaterias]; })]);
 }
 /** Ritmo recente de módulos novos (datas de estudo da teoria nas últimas 4 semanas), por semana. */
 export const ritmoModulos = (teorias, dia) => teorias.filter(t => t != null && t > dia - 28 && t <= dia).length / 4;
@@ -117,10 +125,10 @@ export function* simular(cen0, cfg, o, ds) {
 /** Fração apresentada até a prova, somando as relevâncias pedidas. */
 export const fracao = (r, rels) => { const t = rels.reduce((s, k) => s + r.rel[k].total, 0); return t ? rels.reduce((s, k) => s + r.rel[k].vistos, 0) / t : 1; };
 /** Próxima disponibilidade a simular para descobrir o tempo de um nível (busca por metades, de 5 em 5 min). `feitos`: Map meta → resultado.
- *  Devolve {meta} para simular, {minutos} (menor tempo que alcança), ou {fora: true} quando nem META_MAX basta. */
+ *  Devolve {meta} para simular, {minutos} (menor tempo que alcança), ou {fora: true, maximo} quando nem META_MAX basta (maximo = fração alcançada com META_MAX). */
 export function procurar(nivel, feitos) {
   const ok = m => fracao(feitos.get(m), nivel.rels) >= nivel.alvo, ms = [...feitos.keys()].sort((a, b) => a - b), sim = ms.filter(ok);
-  let hi = sim.length ? sim[0] : null; if (hi == null) return feitos.has(META_MAX) ? { fora: true } : { meta: META_MAX };
+  let hi = sim.length ? sim[0] : null; if (hi == null) return feitos.has(META_MAX) ? { fora: true, maximo: fracao(feitos.get(META_MAX), nivel.rels) } : { meta: META_MAX };
   const lo = Math.max(5, ...ms.filter(m => m < hi)); if (hi - lo <= 5 || hi <= 10) return { minutos: hi };
   return { meta: Math.round((lo + hi) / 10) * 5 };
 }
