@@ -13,11 +13,13 @@ export const PADRAO = Object.freeze({
   diasRecente: 7, horizonteNec: 45, janelaAlfa: 30, alfaMin: 0.5, formaNecessidade: "mista",
   dLim: 8, janelaLapsos: 30,                           // pool de dificuldades
   limiteSemana: 3, baixaErros: 3, baixaIntervaloMin: 7, // limites de frequência (por núcleo)
+  reforcoLapsos: 2, reforcoSMax: 7, reforcoEspaco: 2, reforcoSemana: 4, // 1.2.2: dificuldade persistente (≥ 2 lapsos em 30 dias e memória ainda frágil) volta em dias alternados, até 4×/semana
   fracCapacidade: 0.8, semanasPrevisao: 4, pFalhaNova: 0.3, // porta de entrada das novas
+  novasMaxBloco: 20,                                   // 1.2.2: no máximo ~20 conhecimentos novos por bloco de 15 min (matérias de questões rápidas)
   fracFolga: 1.0,                                      // sessão que acabaria cedo: novas extras até 100% da capacidade prevista
   pisoNovasRecentes: 0.35,                             // reserva flexível às novas da semana (sobra redistribuída)
   fracCobertura: 0.3,                                  // parte das novas reservada a núcleos antigos nunca vistos
-  fimNovasAntes: 14, pNova: 0.3, adiantarDias: 2, tamRef: 0,
+  fimNovasAntes: 14, pNova: 0.3, adiantarDias: 2, adiantarFracao: 0.66, tamRef: 0, // 1.2.2: só adianta revisão que já cumpriu ~2/3 do intervalo
   fracNovasMedia: 0.2,                                 // parte das novas reservada à relevância média (aprovado: 20%), medida na semana
   novasFolgaReta: true,                                // reta final: sobra de tempo também para novas de relevância alta (aprovado)
   diasConsolidacao: 1                                  // na véspera: nenhuma nova, só consolidação
@@ -56,9 +58,13 @@ export function dificil(n, dia, P) {
   const e = n.est; if (!e) return false;
   return M.lapsosNaJanela(e, dia, P.janelaLapsos) >= 2 || e.nota === 1 || e.D >= P.dLim;
 }
+// Dificuldade persistente: errou de novo em ≥ 2 dias diferentes (30 dias) e a memória continua frágil. Vale para relevância alta e média.
+export const persistente = (n, dia, P = PADRAO) => !!n.est && relDe(n) !== "baixa" && M.lapsosNaJanela(n.est, dia, P.janelaLapsos) >= P.reforcoLapsos && n.est.S < P.reforcoSMax;
 // Limites de frequência por núcleo (valem para todas as versões juntas)
 export function bloqueado(n, dia, P = PADRAO) {
   if (n.ultDia === dia) return "hoje";
+  // 1.2.2: em vez de três dias seguidos e depois uma pausa longa, a dificuldade persistente volta em dias alternados
+  if (persistente(n, dia, P)) return n.ultDia != null && dia - n.ultDia < P.reforcoEspaco ? "espaco" : (n.dias7 || 0) >= P.reforcoSemana ? "semana" : null;
   if ((n.dias7 || 0) >= P.limiteSemana) return "semana";
   if (relDe(n) === "baixa" && n.est && M.lapsosNaJanela(n.est, dia, 60) >= P.baixaErros && dia - n.ultDia < P.baixaIntervaloMin) return "baixa";
   return null;
@@ -101,7 +107,7 @@ export function previsaoCarga(nucleos, dia, P = PADRAO, semanas = P.semanasPrevi
 }
 // Porta de entrada: quantas novas cabem por semana sem passar de fracCapacidade da capacidade real
 export function portaNovas(ctx, ativos, P, frac = P.fracCapacidade) {
-  const cap = ctx.minutos * 60 * Math.max(ctx.sessoesSemana, 0.25);
+  const cap = (ctx.minutosBloco || ctx.minutos) * 60 * Math.max(ctx.sessoesSemana, 0.25); // capacidade = bloco inteiro; ctx.minutos é só o que resta num replanejamento
   let sem = P.semanasPrevisao;
   if (ctx.limite != null) sem = Math.max(1, Math.min(sem, Math.ceil((ctx.limite - ctx.dia + 1) / 7)));
   const espera = Math.round(Math.max(0, 7 / Math.max(ctx.sessoesSemana, 0.25) - 1) / 2);
@@ -114,7 +120,8 @@ export function portaNovas(ctx, ativos, P, frac = P.fracCapacidade) {
   let novas = Infinity, sc = 0, sp = 0;
   for (let w = 0; w < sem; w++) { sc += carga[w]; sp += perf[w]; novas = Math.min(novas, (frac * cap * (w + 1) - sc * sr) / (sp * sr)); }
   const novasSemana = Math.max(0, Math.floor(novas));
-  return { novasSemana, novasSessao: Math.round(novasSemana / Math.max(ctx.sessoesSemana, 1)), carga, cap };
+  const hoje = ctx.novasHoje || 0; // já apresentadas hoje nesta matéria: descontadas da parte desta sessão (a carga prevista já as inclui na semana)
+  return { novasSemana, novasSessao: Math.max(0, Math.round((novasSemana + hoje) / Math.max(ctx.sessoesSemana, 1)) - hoje), carga, cap };
 }
 
 // Reserva uma fração das novas para a relevância média, contada na semana (não só na sessão) e arredondada ao mais próximo:
@@ -132,7 +139,7 @@ function intercalar(lista, frac, feitas = { alta: 0, media: 0 }) {
 
 /**
  * Monta uma sessão de uma matéria.
- * ctx = { dia, minutos, segResp (percentil 75), segMedio (mediana; opcional), sessoesSemana, novasSemana: {alta, media} (opcional), limite (véspera ou null), usoSemana: {rec, man, dif} (segundos nos últimos 6 dias),
+ * ctx = { dia, minutos (o que resta), minutosBloco (bloco inteiro; opcional), novasHoje e novasBloco (opcionais), segResp (percentil 75), segMedio (mediana; opcional), sessoesSemana, novasSemana: {alta, media} (opcional), limite (véspera ou null), usoSemana: {rec, man, dif} (segundos nos últimos 6 dias),
  *         params, nucleos: [{k, rel, inc, incNat, mod, ordem, teoria, est, ultDia, dias7, tam, versoes: [{u, ultDia, ordem}], atu}] }
  * Devolve { itens: [{u, k, pool, tipo}], seg, porta, info }.
  */
@@ -160,7 +167,8 @@ export function planejarSessao(ctx) {
     if (dia < n.est.prox) {
       // adiantar: revisões próximas; na reta final (30 dias), também o que chegaria à véspera abaixo da retenção-alvo
       const reta = limite != null && limite - dia < P.janelaAlfa && n.ultDia != null && dia - n.ultDia >= 3 && M.rNoDia(n.est, limite) < retencaoDe(n, P);
-      if (n.est.prox - dia <= P.adiantarDias || reta) c.adi.push({ n, pr: reta ? necessidade(n, limite, limite, P) * P.pesoRel[rel] * pesoInc(n, P) : pr });
+      const maduro = n.est.prox - dia <= P.adiantarDias && dia - n.est.ultima >= P.adiantarFracao * (n.est.prox - n.est.ultima);
+      if (maduro || reta) c.adi.push({ n, pr: reta ? necessidade(n, limite, limite, P) * P.pesoRel[rel] * pesoInc(n, P) : pr });
       continue;
     }
     if (dia - n.est.prox > P.garantia[rel]) { c.gar.push({ n, pr }); continue; }
@@ -183,11 +191,13 @@ export function planejarSessao(ctx) {
   let nCob = Math.min(c.novCob.length, Math.ceil(porta.novasSessao * P.fracCobertura));
   let nRec = Math.min(c.novRec.length, porta.novasSessao - nCob);
   nCob = Math.min(c.novCob.length, porta.novasSessao - nRec);
-  const piso = Math.floor(P.pisoNovasRecentes * B / seg);
+  const piso = Math.max(0, Math.min(Math.floor(P.pisoNovasRecentes * B / seg), Math.floor(P.pisoNovasRecentes * (ctx.minutosBloco || ctx.minutos) * 60 / seg) - (ctx.novasHoje || 0)));
   nRec = Math.max(nRec, Math.min(piso, c.novRec.length));
+  const maxNovas = Math.max(0, Math.ceil(P.novasMaxBloco * Math.max(ctx.minutosBloco || ctx.minutos, 5) / 15) - (ctx.novasBloco || 0));
   const escolhidos = [], usados = new Set(); let t = 0;
+  const nNovas = () => escolhidos.filter(e => e.tipo === "nova").length;
   const pega = (x, pool, tipo, teto) => {
-    if (usados.has(x.n.k)) return false; const cs = custo(x.n);
+    if (usados.has(x.n.k) || (tipo === "nova" && nNovas() >= maxNovas)) return false; const cs = custo(x.n);
     if (t + cs > teto + 1e-9) return false;
     usados.add(x.n.k); t += cs; escolhidos.push({ n: x.n, pool, tipo }); return true;
   };
@@ -214,7 +224,6 @@ export function planejarSessao(ctx) {
   const resto = [...filas.rec, ...filas.man, ...filas.dif, ...c.gar].filter(x => !usados.has(x.n.k)).sort((a, b) => b.pr - a.pr);
   for (const x of resto) pega(x, x.pool, x.nova ? "nova" : "rev", B);
   // (4) folga: se a sessão acabaria cedo, mais novas, desde que a carga prevista não passe de fracFolga da capacidade
-  const nNovas = () => escolhidos.filter(e => e.tipo === "nova").length;
   if (B - t > seg && !consolidacao && (!fimNovas || P.novasFolgaReta)) {
     const extra = Math.max(0, portaNovas(ctx, ativos, P, P.fracFolga).novasSemana - nNovas());
     let k = 0;
@@ -253,4 +262,37 @@ export function estimarCobertura(ctx) {
   const cabem = Math.floor(porta.novasSemana * semanas);
   const rel = nunca.alta + nunca.media;
   return { cabem, nunca, cobertura: rel ? Math.min(1, cabem / rel) : 1 };
+}
+
+/* ---------- 1.2.2: necessidade de cada MATÉRIA (qual estudar hoje) ----------
+   A soma das prioridades ÷ minutos favorecia matérias de questões rápidas e conteúdo novo (cada nova vale 0,30; uma revisão no vencimento, 0,10).
+   Aqui cada critério vai de 0 a 1, medido em TEMPO de estudo, e tem peso máximo próprio: nenhum domina os demais. Não muda memória, agenda nem o que entra na sessão. */
+export const PESOS_MATERIA = Object.freeze({ revisao: 0.35, dificuldade: 0.15, recente: 0.1, cobertura: 0.15, volta: 0.25 });
+export const REF_MATERIA = Object.freeze({ risco: 0.3, volta: 7, respostasPorNova: 3.5, horizonteSemProva: 90, fragilMin: 8 });
+/** o: {ultima: dia da última prática ou null, meta: min/dia, nMaterias, minutos: bloco}. Devolve {score, partes, n}. */
+export function avaliarMateria(ctx, o = {}) {
+  const P = { ...PADRAO, ...(ctx.params || {}) }, R = REF_MATERIA, { dia, limite } = ctx, B = (o.minutos || 15) * 60, seg = ctx.segMedio || ctx.segResp;
+  const peso = n => P.pesoRel[relDe(n)] * pesoInc(n, P), cl = x => Math.max(0, Math.min(1, x));
+  const n = { vencidos: 0, dificeis: 0, persistentes: 0, recentes: 0, nunca: 0, vistos: 0, frageis: 0, diasParada: o.ultima == null ? null : dia - o.ultima };
+  let rev = 0, dif = 0, cob = 0; const mods = new Map();
+  for (const x of ctx.nucleos) {
+    const rc = recente(x, dia, P); let m = null;
+    if (rc) { m = mods.get(x.mod); if (!m) mods.set(x.mod, m = { tot: 0, falta: 0, novo: 1 - (dia - x.teoria) / (P.diasRecente + 1) }); m.tot += peso(x); }
+    if (!x.est) { if (relDe(x) !== "baixa") { n.nunca++; cob += seg * R.respostasPorNova; } if (rc) { n.recentes++; m.falta += peso(x); } continue; }
+    n.vistos++; const dc = dificil(x, dia, P), pe = persistente(x, dia, P); if (dc) n.frageis++; if (pe) n.persistentes++;
+    if (dia < x.est.prox || bloqueado(x, dia, P)) continue;
+    n.vencidos++; rev += seg * peso(x) * cl((1 - M.rNoDia(x.est, dia)) / R.risco);
+    if (dc) { n.dificeis++; dif += seg * peso(x) * (pe ? 2 : 1); }
+    if (rc) { n.recentes++; m.falta += peso(x); }
+  }
+  // cobertura: tempo para apresentar e firmar o que falta (alta e média) ÷ tempo que caberia à matéria até o fim das novas
+  const dias = limite != null ? limite - P.fimNovasAntes - dia : R.horizonteSemProva, cabe = Math.max(dias, 1) * (o.meta || 60) * 60 / Math.max(o.nMaterias || 1, 1);
+  const partes = {
+    revisao: cl(rev / B),                                            // tempo de revisões em risco que já podem ser feitas ÷ bloco
+    dificuldade: (cl(dif / B) + n.frageis / Math.max(n.vistos, R.fragilMin)) / 2, // dificuldades prontas para voltar + parcela do que foi visto que segue frágil
+    recente: Math.max(0, ...[...mods.values()].map(m => m.novo * m.falta / m.tot)), // teoria de até 7 dias: quanto mais nova e menos praticada, maior
+    cobertura: dias > 0 ? cl(cob / cabe) : 0,
+    volta: n.diasParada == null ? 1 : cl(n.diasParada / R.volta) };
+  let score = 0; for (const k in PESOS_MATERIA) score += PESOS_MATERIA[k] * partes[k];
+  return { score, partes, n };
 }

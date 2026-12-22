@@ -40,6 +40,7 @@ export function criarQuiz(H) {
   }
 
   /* ---------- planejamento de cada bloco (matéria) ---------- */
+  const novasDoBloco = bi => s.feitas.filter(x => x.bi === bi && x.md === "nova").length;
   async function planejarBloco(bi) {
     const b = s.blocos[bi], mat = b.materia;
     b.replanejar = false; b.desdePlano = 0; b.tempoDesdePlano = 0;
@@ -50,12 +51,12 @@ export function criarQuiz(H) {
     if (s.modo === "sequencial") { b.fila = SS.listaSequencial(base, o); if (!b.fila.length) b.fim = true; return; }
     if (s.modo === "quantidade") {
       const falta = b.qtd - b.feitas; if (falta <= 0) { b.fim = true; return; }
-      const seg = SS.montarCtx(base, o).segResp, { plano } = SS.planejar(base, Object.assign({}, o, { minutos: Math.ceil(falta * seg * 1.25 / 60) }));
+      const seg = SS.montarCtx(base, o).segResp, { plano } = SS.planejar(base, Object.assign({}, o, { minutos: Math.ceil(falta * seg * 1.25 / 60), minutosBloco: Math.ceil(b.qtd * seg * 1.25 / 60), novasBloco: novasDoBloco(bi) }));
       b.fila = plano.itens.slice(0, falta); if (!b.fila.length) b.fim = true; return;
     }
     const rest = (b.orcMs - b.gastoMs) / 60000;
     if (rest < 0.25) { b.fim = true; return; }
-    const { ctx, plano } = SS.planejar(base, Object.assign({}, o, { minutos: rest }));
+    const { ctx, plano } = SS.planejar(base, Object.assign({}, o, { minutos: rest, minutosBloco: b.blocoMin || b.orcMs / 60000, novasBloco: novasDoBloco(bi) })); // a capacidade é a do bloco inteiro, não a do que resta
     b.segRef = ctx.segMedio || ctx.segResp; b.replans++;
     b.fila = plano.itens;
     if (!b.fila.length) b.fim = true;
@@ -93,7 +94,7 @@ export function criarQuiz(H) {
   function cabecalho() {
     const a = A(), Mt = MATS.get(a.mat), mo = Mt._mods.get(modDe(Mt, L) || "");
     const txt = !mo ? "" : L.cabecalho === "numero" ? `Módulo ${mo.id}` : `Módulo ${mo.id} · ${mo.nome}`;
-    $("qMat").textContent = Mt.nome; $("qMod").textContent = txt;
+    $("qMat").textContent = Mt.nome; $("qMod").textContent = s.cfg.adicional || s.cfg.extra ? `Estudo adicional${txt ? " · " + txt : ""}` : txt;
   }
   function desenhar() {
     if (!ativa) return;
@@ -241,9 +242,11 @@ export function criarQuiz(H) {
     $("qSc").hidden = true; $("qFix").hidden = true; $("qOv").hidden = true; $("qFim").hidden = false; $("qTimer").hidden = true; $("qBar").style.width = "100%";
     const plural = (k, a, b) => `${k} ${k === 1 ? a : b}`;
     const fe = new Set(s.feitas.map(x => x.u)), sobra = !(s.cfg.ordenado) || s.cfg.blocos[0].fila.some(i => !fe.has(i.u));
-    $("qFim").innerHTML = `<div class="qfimc"><h2>${bateu ? "Meta do dia concluída. Parabéns!" : "Bom trabalho!"}</h2><p class="qhoje">Hoje: ${dia.minutos} min, ${plural(dia.materias, "matéria", "matérias")}</p><p>Nesta sessão: ${plural(n, "questão", "questões")}${minSess ? ` em ${minSess} min` : ""}.</p>
+    $("qFim").innerHTML = `<div class="qfimc"><h2>${bateu ? "Meta do dia concluída. Parabéns!" : "Bom trabalho!"}</h2><p class="qhoje">Hoje: ${dia.minutos} min, ${plural(dia.materias, "matéria", "matérias")}</p><p>Nesta sessão: ${plural(n, "questão", "questões")}${minSess ? ` em ${minSess} min` : ""}.</p><p class="hint" id="fResta" hidden></p>
       <div class="qfb"><button class="qprim" id="fEnc">Encerrar por hoje</button>${s.modo === "repescagem" || !sobra ? "" : `<button id="fCont">${s.modo === "tempo" ? `Mais ${SS.EXTRA_MIN} minutos (opcional)<small>não muda sua meta do dia</small>` : "Continuar estudando"}</button>`}${rep.length && s.modo !== "repescagem" ? `<button id="fRep">Repescagem opcional (${rep.length})<small>não altera sua agenda</small></button>` : ""}</div></div>`;
     $("fEnc").onclick = () => { fechar(); H.sair(); };
+    // o que ainda está no plano de hoje chega depois: a tela de encerramento não espera por ele nem depende dele
+    if (!bateu) H.planoHoje().then(d => { const e = $("fResta"); if (!e || !d || d.voluntario || !d.itens.length) return; e.textContent = `Ainda no plano de hoje, quando quiser: ${d.itens.map(x => x.nome).join(", ")}.`; e.hidden = false; $("fEnc").textContent = "Voltar ao Início"; }).catch(() => {});
     if ($("fCont")) $("fCont").onclick = () => {
       let cfg = s.cfg;
       if (cfg.modo === "livre") cfg = cfg.ordenado ? Object.assign({}, cfg, { blocos: [{ materia: "*", fila: cfg.blocos[0].fila.filter(i => !fe.has(i.u)) }] }) : Object.assign({}, cfg, { blocos: [{ materia: "*", fila: SS.embaralharDet(cfg.blocos[0].fila, Date.now()) }] });

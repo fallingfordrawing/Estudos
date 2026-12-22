@@ -73,14 +73,15 @@ export async function carregarBase(materia, o = {}) {
 }
 const eRev = r => r.md === "rev" || r.md === "nova";
 
-/** o: {minutos, limite, modulos:Set|null, modDe(l), incDe(mod), nMaterias, diasSemana, params} */
+const tamDe = (base, l) => { const c = base.tam || (base.tam = new Map()); let t = c.get(l.uid); if (t === undefined) c.set(l.uid, t = (l.enunciado || "").length + (l.resposta || "").length + (l.opcoes || []).join("").length); return t; };
+/** o: {minutos, minutosBloco, limite, modulos:Set|null, modDe(l), incDe(mod), nMaterias, diasSemana, params}. Tudo é relativo a base.dia (hoje ou um dia da projeção). */
 export function montarCtx(base, o) {
   const { materia, dia } = base, jur = JURIDICAS.includes(materia), porK = new Map(), tamU = new Map(), ULT = new Map();
   for (const r of base.resp) if (r.d != null && (ULT.get(r.u) ?? -1e9) < r.d) ULT.set(r.u, r.d);
   for (const l of base.lacs) {
     const mod = o.modDe ? o.modDe(l) : null;
     if (o.modulos && !o.modulos.has(mod)) continue;
-    const k = M.chave(materia, l), tam = (l.enunciado || "").length + (l.resposta || "").length + (l.opcoes || []).join("").length;
+    const k = M.chave(materia, l), tam = tamDe(base, l);
     tamU.set(l.uid, tam);
     let n = porK.get(k);
     if (!n) {
@@ -95,9 +96,10 @@ export function montarCtx(base, o) {
   const nucleos = [...porK.values()];
   for (const n of nucleos) { n.tam = Math.round(n.tam / n._v); delete n._v; n.ultDia = n.est ? n.est.ultima : null; } // só respostas que alteram a memória contam (treino livre e repescagem não)
   const tams = nucleos.map(n => n.tam).sort((a, b) => a - b), tamRef = tams[tams.length >> 1] || 350;
-  const d7 = new Map(), diasEstudo = new Set(), nov = { alta: 0, media: 0 }, uso = { rec: 0, man: 0, dif: 0 };
+  const d7 = new Map(), diasEstudo = new Set(), nov = { alta: 0, media: 0 }, uso = { rec: 0, man: 0, dif: 0 }; let novasHoje = 0;
   for (const r of base.resp) {
-    if (!eRev(r)) continue;
+    if (!eRev(r) || r.d > dia) continue;
+    if (r.md === "nova" && r.d === dia) novasHoje++;
     diasEstudo.add(r.d);
     if (r.d > dia - 7) {
       if (!d7.has(r.k)) d7.set(r.k, new Set()); d7.get(r.k).add(r.d);
@@ -106,12 +108,12 @@ export function montarCtx(base, o) {
     }
   }
   for (const [k, ds] of d7) { const n = porK.get(k); if (n) n.dias7 = ds.size; }
-  const tempos = base.resp.filter(r => eRev(r) && r.ms != null).slice(-80).map(r => { const t = tamU.get(r.u); const fat = t ? Math.min(Math.max(t / tamRef, 0.75), 1.6) : 1; return ((r.ms || 0) + (r.msc || 0)) / 1000 / fat; }).sort((a, b) => a - b);
+  const tempos = base.resp.filter(r => eRev(r) && r.ms != null && !r.previsto).slice(-80).map(r => { const t = tamU.get(r.u); const fat = t ? Math.min(Math.max(t / tamRef, 0.75), 1.6) : 1; return ((r.ms || 0) + (r.msc || 0)) / 1000 / fat; }).sort((a, b) => a - b);
   const segResp = tempos.length < 10 ? (jur ? 45 : 30) : tempos[Math.floor(tempos.length * 0.75)], segMedio = tempos.length < 10 ? null : tempos[tempos.length >> 1];
   const dias = [...diasEstudo], jan = dias.length ? Math.min(JANELA, dia - Math.min(...dias) + 1) : 0;
   const f = jan ? dias.filter(d => d > dia - jan).length * 7 / jan : 0, nMat = Math.max(o.nMaterias || 1, 1);
   const sessoesSemana = dias.length >= 6 ? Math.max(f, 0.5) : Math.max(0.5, (o.diasSemana || 6) * Math.min(4, nMat) / nMat);
-  return { dia, novasSemana: nov, minutos: o.minutos, segResp, segMedio, sessoesSemana, limite: o.limite ?? null, usoSemana: uso, params: Object.assign({}, o.params || {}, { tamRef }), nucleos };
+  return { dia, novasSemana: nov, novasHoje, novasBloco: o.novasBloco || 0, minutos: o.minutos, minutosBloco: o.minutosBloco, segResp, segMedio, sessoesSemana, limite: o.limite ?? null, usoSemana: uso, params: Object.assign({}, o.params || {}, { tamRef }), nucleos };
 }
 export function planejar(base, o) { const ctx = montarCtx(base, o); return { ctx, plano: P.planejarSessao(ctx) }; }
 const primeiraVersao = n => n.versoes.slice().sort((a, b) => (a.ultDia ?? -1e9) - (b.ultDia ?? -1e9) || a.ordem - b.ordem)[0].u;
@@ -140,9 +142,19 @@ export function blocosExtra(blocos) {
 export function novaSessao(cfg, agora, dia) {
   return {
     v: 1, id: "s" + agora.toString(36), iniciada: agora, atualizada: agora, dia, modo: cfg.modo, cfg,
-    blocos: cfg.blocos.map(b => ({ materia: b.materia, modulos: b.modulos || null, orcMs: b.minutos ? Math.round(b.minutos * 60000) : null, qtd: b.qtd || null, gastoMs: 0, fila: b.fila ? b.fila.slice() : [], feitas: 0, desdePlano: 0, tempoDesdePlano: 0, replans: 0, segRef: null, planejado: !!b.fila, replanejar: false, fim: false })),
+    blocos: cfg.blocos.map(b => ({ materia: b.materia, modulos: b.modulos || null, orcMs: b.minutos ? Math.round(b.minutos * 60000) : null, blocoMin: b.bloco || b.minutos || null, qtd: b.qtd || null, gastoMs: 0, fila: b.fila ? b.fila.slice() : [], feitas: 0, desdePlano: 0, tempoDesdePlano: 0, replans: 0, segRef: null, planejado: !!b.fila, replanejar: false, fim: false })),
     rr: 0, pos: 0, atual: null, feitas: [], totalMs: 0, rodando: false, ult: null
   };
+}
+/** Quantas questões desta sessão já foram respondidas (a que está na correção conta: já foi gravada). */
+export const respondidas = s => s.feitas.length + (s.atual && s.atual.fase === "c" ? 1 : 0);
+/** Sessão aberta sem nenhuma resposta nem alternativa escolhida: não há progresso a retomar (não esconde o plano do dia). */
+export const sessaoVazia = s => respondidas(s) === 0 && !(s.atual && s.atual.sel);
+/** Depois de personalizar o dia: uma sessão aberta com matéria fora da nova escolha é encerrada (as respostas já estão gravadas). */
+export async function encerrarSeDivergente(ids) {
+  const s = await lerSessao(); if (!s || s.modo !== "tempo" || !Array.isArray(s.blocos)) return false;
+  if (!s.blocos.some(b => !b.fim && !ids.includes(b.materia))) return false;
+  await apagarSessao(); return true;
 }
 export const sessaoValida = (s, agora, dia) => !!s && s.v === 1 && agora - s.atualizada < EXPIRA_MS && s.dia === dia && Array.isArray(s.blocos);
 export function proximoBloco(s) {
@@ -229,13 +241,16 @@ export async function resumoDoDia(dia = today()) {
 /** Início: resumo do dia e último dia de estudo por matéria (uma única leitura de 28 dias). */
 export async function resumoInicio(dia = today()) {
   const rows = await DB.getAll("respostas", "t", IDBKeyRange.lowerBound(Date.now() - JANELA * 86400000));
-  const ult = new Map(), mats = new Set(); let ms = 0, n = 0;
+  const ult = new Map(), ultAntes = new Map(), mats = new Set(), porMat = new Map(); let ms = 0, n = 0;
   for (const r of rows) {
     if (!r.u || r.d == null) continue; const m = materiaDe(r.u);
-    if (r.md === "rev" || r.md === "nova") ult.set(m, Math.max(ult.get(m) ?? -1e9, r.d));
-    if (r.d === dia) { mats.add(m); ms += (r.ms || 0) + (r.msc || 0); n++; }
+    if (r.md === "rev" || r.md === "nova") { ult.set(m, Math.max(ult.get(m) ?? -1e9, r.d)); ultAntes.set(m, r.d < dia ? Math.max(ultAntes.get(m) ?? -1e9, r.d) : ultAntes.get(m) ?? null); }
+    if (r.d === dia) {
+      const t = (r.ms || 0) + (r.msc || 0); mats.add(m); ms += t; n++;
+      let p = porMat.get(m); if (!p) porMat.set(m, p = { min: 0, n: 0, livres: 0 }); p.min += t / 60000; p.n++; if (r.md !== "rev" && r.md !== "nova") p.livres++;
+    }
   }
-  return { minutos: Math.round(ms / 60000), materias: mats.size, questoes: n, ult };
+  return { minutos: Math.round(ms / 60000), materias: mats.size, questoes: n, ult, ultAntes, porMat };
 }
 
 /* ---------- 1.2.1: prévia da sessão, sugestão do dia, estado dos módulos e cronograma (SOMENTE LEITURA) ----------
@@ -259,16 +274,22 @@ export async function carregarCenario(cfg) {
   }
   return cen;
 }
-/** Plano de uma matéria para `minutos`, num dia (hoje ou futuro) e sem os núcleos já previstos em dias anteriores (`fora`). */
+/** Plano de uma matéria para `minutos`, num dia (hoje ou da projeção). extra: {dia, bloco: minutos do bloco inteiro, modulos:Set, base: base com respostas previstas} */
 export function planejarMateria(c, minutos, extra = {}) {
-  const ctx = Object.assign({}, c.ctx0, { minutos, dia: extra.dia ?? c.ctx0.dia });
-  if (extra.fora && extra.fora.size) ctx.nucleos = c.ctx0.nucleos.filter(n => !extra.fora.has(n.k));
+  const base = extra.base || c.base, dia = extra.dia ?? base.dia;
+  const ctx = base === c.base && dia === c.ctx0.dia ? Object.assign({}, c.ctx0) : montarCtx(Object.assign({}, base, { dia, tam: c.base.tam }), Object.assign({}, c.o, { minutos }));
+  ctx.minutos = minutos; ctx.minutosBloco = extra.bloco || minutos;
   if (extra.modulos) ctx.nucleos = ctx.nucleos.filter(n => extra.modulos.has(n.mod));
   return { ctx, plano: P.planejarSessao(ctx) };
 }
-/** Módulos previstos, motivos e urgência agregada por minuto (soma das prioridades do próprio planejador ÷ minutos). */
+/** Quantas questões esperar no ritmo típico da pessoa (o plano usa um tempo conservador e se completa durante a sessão). */
+function estimativa(ctx) {
+  const ritmo = ctx.segMedio || ctx.segResp, it = ritmo < ctx.segResp ? P.planejarSessao(Object.assign({}, ctx, { segResp: ritmo })).itens : P.planejarSessao(ctx).itens;
+  return { n: it.length, novas: it.filter(x => x.tipo === "nova").length, itens: it, seg: ritmo };
+}
+/** Módulos previstos e motivos. "Comece por aqui" considera revisões em risco e dificuldades antes de conteúdo novo. */
 export function resumirPlano(ctx, plano) {
-  const porK = new Map(ctx.nucleos.map(n => [n.k, n])), mods = new Map(); let pr = 0;
+  const porK = new Map(ctx.nucleos.map(n => [n.k, n])), mods = new Map();
   for (const it of plano.itens) {
     const n = porK.get(it.k); if (!n) continue;
     let m = mods.get(n.mod); if (!m) mods.set(n.mod, m = { id: n.mod, n: 0, novas: 0, flags: new Set(), inc: n.inc ? { nivel: n.inc, natureza: n.incNat } : null });
@@ -278,16 +299,18 @@ export function resumirPlano(ctx, plano) {
     if (it.tipo === "rev") m.flags.add(it.pool === "dif" ? "reforco" : "revisar");
     if (it.tipo === "nova" && !rec) m.flags.add("novo");
     if (n.inc === "alta") m.flags.add("alta");
-    const pri = P.prioridade(n, ctx.dia, ctx.limite); pr += pri; m.pmax = Math.max(m.pmax || 0, pri);
+    const peso = P.PADRAO.pesoRel[REL.includes(n.rel) ? n.rel : "media"];
+    if (P.dificil(n, ctx.dia, P.PADRAO)) m.dif = (m.dif || 0) + 1;
+    m.peso = (m.peso || 0) + peso * (it.tipo === "nova" ? (rec ? 0.4 : 0.15) : Math.min(1, (1 - M.rNoDia(n.est, ctx.dia)) / 0.3) + (P.persistente(n, ctx.dia) ? 1 : P.dificil(n, ctx.dia, P.PADRAO) ? 0.5 : 0));
   }
   const lista = [...mods.values()].sort((a, b) => a.id < b.id ? -1 : 1);
   lista.forEach(m => {
     m.motivos = ORDEM_MOTIVOS.filter(k => m.flags.has(k)); m.teoria = null; m.ultima = null;
     for (const n of ctx.nucleos) if (n.mod === m.id) { if (n.teoria != null) m.teoria = n.teoria; if (n.est && n.est.ultima != null && (m.ultima == null || n.est.ultima > m.ultima)) m.ultima = n.est.ultima; }
   });
-  // "Comece por aqui": só a prioridade do próprio plano; só quando um módulo se destaca (≥ 10% acima do segundo)
-  const ps = lista.slice().sort((a, b) => b.pmax - a.pmax), comece = ps.length > 1 && ps[0].pmax > 0 && ps[0].pmax >= ps[1].pmax * 1.1 ? ps[0].id : null;
-  return { modulos: lista, itens: plano.itens.length, score: pr / Math.max(plano.seg / 60, 1), comece };
+  // "Comece por aqui": só quando um módulo se destaca (≥ 10% acima do segundo)
+  const ps = lista.slice().sort((a, b) => b.peso - a.peso), comece = ps.length > 1 && ps[0].peso > 0 && ps[0].peso >= ps[1].peso * 1.1 ? ps[0].id : null;
+  return { modulos: lista, itens: plano.itens.length, comece };
 }
 /** Estado de cada módulo (para a escolha manual): indicadores, datas da teoria e da última prática. */
 export function estadoModulos(ctx, plano) {
@@ -314,7 +337,7 @@ export function estadoModulos(ctx, plano) {
   }
   return out;
 }
-/** Escolhe as matérias do dia: urgência agregada por minuto; matérias paradas há ≥ 7 dias têm garantia de retorno (no máximo metade das vagas). */
+/** Escolhe as matérias do dia: necessidade da matéria (P.avaliarMateria); matérias paradas há ≥ 7 dias têm garantia de retorno (no máximo metade das vagas). */
 export function escolherMaterias(cands, o) {
   const nunca = id => o.nunca ? o.nunca(id) : !o.ult.has(id), dias = id => o.ult.has(id) ? o.dia - o.ult.get(id) : 0, nome = (a, b) => a.nome.localeCompare(b.nome, "pt-BR");
   // garantia de retorno só para quem JÁ foi praticada e está parada; matéria sem histórico não tem "retorno": compete pela urgência (nada de ordem alfabética)
@@ -328,38 +351,122 @@ export function escolherMaterias(cands, o) {
   for (const c of livres) { if (rest < 5) break; pega(c, false); }
   return out;
 }
-/** Prévia (dia 0) e projeção dos próximos dias. Os dias futuros não simulam respostas: o que foi previsto num dia só deixa de ser candidato nos seguintes (marca em memória).
-    cfg: {mats, dia, dias, meta, feito, minDe(id), ult:Map, over(dia)→[ids]|null} */
-export function projetar(cen, cfg) {
-  const fora = new Map(cfg.mats.map(m => [m.id, new Set()])), ult = new Map(), res = [], tem = new Set();
-  for (const m of cfg.mats) {   // última prática de cada matéria: do que está gravado nos núcleos (não só da janela de 28 dias)
+/* ---------- 1.2.2: blocos do dia ----------
+   O dia é lido do log de respostas (não importa o caminho: Estudar agora, Estudar esta, Escolher matérias, sequência ou treino livre). */
+export const CHAVE_DIA = "pref:planoDia";    // {d, sig, meta, ids}: matérias sugeridas hoje; mantém a sugestão estável ao longo do dia
+/** Bloco concluído: faltam menos de 5 min E já foram ≥ 2/3 do previsto (um bloco de 15 min conclui aos 10; um de 5, aos 3 min 20 s). */
+export const minutosParaConcluir = alvo => Math.max(alvo - 5, alvo * 2 / 3);
+export const estadoBloco = (min, alvo) => min <= 0 ? "pendente" : min >= minutosParaConcluir(alvo) ? "concluido" : "parcial";
+const faltaDe = (min, alvo) => Math.max(5, Math.round(alvo - min));
+const TEM = { min: 0, n: 0, livres: 0 };
+
+/** Lista de matérias com nota e estado no dia. `virt`: Map de bases com respostas previstas (projeção). */
+function candidatas(cen, cfg, dia, virt, ultDe) {
+  return cfg.mats.filter(m => cen.has(m.id)).map(m => {
+    const c = cen.get(m.id), alvo = cfg.minDe(m.id), base = virt && virt.get(m.id), { ctx, plano } = planejarMateria(c, alvo, { dia, base });
+    const av = P.avaliarMateria(ctx, { ultima: ultDe(m.id), meta: cfg.meta, nMaterias: cfg.mats.length, minutos: alvo });
+    return { id: m.id, nome: m.nome, score: av.score, av, itens: plano.itens.length };
+  });
+}
+/** Motivos da matéria, do que mais pesou para o que menos pesou (só o que contribuiu de verdade). */
+export const motivosMateria = av => Object.keys(P.PESOS_MATERIA).map(k => ({ k, v: P.PESOS_MATERIA[k] * av.partes[k] })).filter(x => x.v >= 0.03).sort((a, b) => b.v - a.v).map(x => x.k);
+
+function montarItem(cen, cfg, cand, e, dia, virt, ultDe, nuncaDe) {
+  const c = cen.get(e.id), alvo = cfg.minDe(e.id), { ctx, plano } = planejarMateria(c, e.minutos, { dia, base: virt && virt.get(e.id), bloco: Math.max(alvo, e.minutos) }), r = resumirPlano(ctx, plano), est = estimativa(ctx), u = ultDe(e.id), prim = nuncaDe(e.id);
+  const porMod = new Map(); const mk = new Map(ctx.nucleos.map(n => [n.k, n.mod])); est.itens.forEach(it => { const id = mk.get(it.k), x = porMod.get(id) || { n: 0, novas: 0 }; x.n++; if (it.tipo === "nova") x.novas++; porMod.set(id, x); });
+  r.modulos.forEach(m => { const x = porMod.get(m.id); if (x && x.n > m.n) { m.n = x.n; m.novas = x.novas; } });
+  return { id: e.id, nome: c.m.nome, minutos: e.minutos, retomar: !!e.retomar && !prim, nunca: prim, diasParada: u != null ? dia - u : null, modulos: r.modulos, comece: r.comece, nItens: r.itens, nPrev: Math.max(est.n, r.itens), score: cand ? cand.score : 0, av: cand ? cand.av : null, porque: cand ? motivosMateria(cand.av) : [], parcial: !!e.parcial, feitoMin: e.feitoMin || 0, _est: est };
+}
+/** Assinatura do que muda a escolha no meio do dia: data da prova, datas da teoria e conteúdo. Meta e minutos só ajustam o tamanho. */
+export function assinaturaDia(cen, cfg) {
+  const p = []; for (const m of cfg.mats) { const c = cen.get(m.id); if (c) p.push(m.id, c.ctx0.nucleos.length, [...c.base.teoria].map(x => x.join("=")).sort().join(",")); }
+  return hash(p.concat(cen.size && cen.values().next().value.o.limite).join("|"));
+}
+/** Plano de HOJE: o que já foi feito (feitas), o que falta (itens) e, com o plano ou a meta cumpridos, sugestões opcionais (voluntario).
+    cfg: {mats, dia, meta, feito?, minDe(id), ult:Map, porMat?:Map(id→{min,n}), over(dia), alem(dia), guardado?} */
+export function planoDoDia(cen, cfg, aux) {
+  const d = cfg.dia, porMat = cfg.porMat || new Map(), { ultDe, nuncaDe } = aux || historicoMaterias(cen, cfg);
+  const nomeDe = id => { const m = cfg.mats.find(x => x.id === id); return m ? m.nome : cfg.nomeDe ? cfg.nomeDe(id) : id; };
+  const total = cfg.feito ?? Math.round([...porMat.values()].reduce((s, x) => s + x.min, 0)), restante = Math.max(0, cfg.meta - total), metaOk = restante < 5;
+  const over = cfg.over && cfg.over(d), alem = !!(cfg.alem && cfg.alem(d));
+  // a necessidade usa a última prática ANTES de hoje: começar uma matéria não a tira do plano
+  const antes = id => { const n = cfg.ultAntes && cfg.ultAntes.has(id) ? cfg.ultAntes.get(id) : ultDe(id); return n; };
+  const cands = candidatas(cen, cfg, d, null, antes), porId = new Map(cands.map(c => [c.id, c]));
+  const feito = id => porMat.get(id) || TEM;
+  const estado = id => { const e = estadoBloco(feito(id).min, cfg.minDe(id)), c = porId.get(id); return e === "parcial" && !(c && c.itens) ? "concluido" : e; }; // parou porque nada mais pedia prática: concluído
+  const livre = c => c.itens && estado(c.id) !== "concluido", ordem = (a, b) => b.score - a.score || a.nome.localeCompare(b.nome, "pt-BR");
+  const g = cfg.guardado && cfg.guardado.d === d && Array.isArray(cfg.guardado.ids) ? cfg.guardado : null, sig = assinaturaDia(cen, cfg);
+  let ids, guardar = null, retomar = new Set();
+  const escolher = (cs, orc) => escolherMaterias(cs, { orcamento: orc, dia: d, ult: { has: id => antes(id) != null, get: antes }, nunca: nuncaDe, minDe: id => estado(id) === "parcial" ? faltaDe(feito(id).min, cfg.minDe(id)) : cfg.minDe(id) });
+  if (over) ids = over.filter(id => porId.has(id)).sort((a, b) => ordem(porId.get(a), porId.get(b)));
+  else {
+    ids = g ? g.ids.filter(id => porId.has(id)) : [];
+    const mudou = !g || g.sig !== sig;
+    if (mudou) ids = ids.filter(id => estado(id) !== "pendente"); // o que já começou fica; o resto é escolhido de novo
+    if (mudou || cfg.meta > g.meta) {
+      const pend = ids.filter(id => estado(id) === "parcial").concat(mudou ? [] : ids.filter(id => estado(id) === "pendente")), usado = pend.reduce((s, id) => s + (estado(id) === "parcial" ? faltaDe(feito(id).min, cfg.minDe(id)) : cfg.minDe(id)), 0);
+      const nov = metaOk ? [] : escolher(cands.filter(c => livre(c) && !ids.includes(c.id)), restante - usado);
+      ids = ids.concat(nov.map(x => x.id));
+    }
+    if (!g || mudou || cfg.meta !== g.meta) guardar = { d, sig, meta: cfg.meta, ids };
+  }
+  cands.forEach(c => { const u = antes(c.id); if (!nuncaDe(c.id) && u != null && d - u >= DIAS_RETORNO_MATERIA) retomar.add(c.id); });
+  // o que falta, dentro do que resta da meta (ou além dela, se a pessoa escolheu)
+  let rest = over && (alem || metaOk) ? Infinity : restante, pedido = 0, ajustado = false; const pend = [], fora = [];
+  for (const id of ids) {
+    if (!livre(porId.get(id))) continue;
+    const parcial = estado(id) === "parcial", q = parcial ? faltaDe(feito(id).min, cfg.minDe(id)) : cfg.minDe(id), mn = Math.min(q, Math.floor(rest)); pedido += q;
+    if (mn < 5) { ajustado = true; fora.push(id); continue; } if (mn < q) ajustado = true;
+    pend.push({ id, minutos: mn, parcial, feitoMin: feito(id).min, retomar: retomar.has(id) }); rest -= mn;
+  }
+  const completo = !pend.length && (metaOk || ids.some(id => estado(id) === "concluido")); let voluntario = metaOk, sel = pend;
+  if (!over && !pend.length) { // plano do dia concluído: no máximo 30 min de sugestões, sempre opcionais e nunca de matéria já concluída hoje
+    voluntario = metaOk || completo;
+    if (voluntario) { const cs = cands.filter(livre), pri = cs.filter(c => fora.includes(c.id)); sel = escolher(pri.length ? pri.concat(cs.filter(c => !pri.includes(c)).map(c => Object.assign({}, c, { score: c.score - 1 }))) : cs, 30).map(e => Object.assign(e, { parcial: estado(e.id) === "parcial", feitoMin: feito(e.id).min })); }
+  }
+  const itens = sel.map(e => montarItem(cen, cfg, porId.get(e.id), e, d, null, antes, nuncaDe));
+  const feitas = [...porMat].filter(([, x]) => x.n > 0).map(([id, x]) => { const alvo = cfg.minDe(id), est = porId.has(id) ? estado(id) : "concluido"; return { id, nome: nomeDe(id), min: x.min, n: x.n, alvo, estado: est, noPlano: ids.includes(id), extra: est === "concluido" && x.min - alvo >= 5 ? Math.round(x.min - alvo) : 0 }; });
+  return { dia: d, voluntario, completo, personalizado: !!over, minutos: itens.reduce((s, x) => s + x.minutos, 0), itens, feitas, fora: fora.map(id => ({ id, nome: nomeDe(id) })), restante, total,
+    ajustado: !!over && ajustado && !alem, pedido, alem: !!over && alem && !metaOk ? Math.max(0, pedido - restante) : 0, ids, guardar, cands };
+}
+/** Última prática de cada matéria: do que está gravado nos núcleos (não só da janela de 28 dias) e do log. */
+function historicoMaterias(cen, cfg) {
+  const ult = new Map(), tem = new Set();
+  for (const m of cfg.mats) {
     let u = null, algum = false; for (const n of cen.get(m.id).ctx0.nucleos) if (n.est) { algum = true; if (n.est.ultima != null && (u == null || n.est.ultima > u)) u = n.est.ultima; }
     const r = cfg.ult.get(m.id); if (r != null && (u == null || r > u)) u = r;
     if (u != null) ult.set(m.id, u); if (algum || r != null) tem.add(m.id);
   }
-  const nunca = id => !tem.has(id) && !ult.has(id);
-  for (let i = 0; i < (cfg.dias || 1); i++) {
-    const d = cfg.dia + i, restante = i === 0 ? Math.max(0, cfg.meta - cfg.feito) : cfg.meta, voluntario = restante < 5, forcado = cfg.over && cfg.over(d), alem = !!(cfg.alem && cfg.alem(d));
-    const cands = [];
-    for (const m of cfg.mats) {
-      const c = cen.get(m.id), { ctx, plano } = planejarMateria(c, cfg.minDe(m.id), { dia: d, fora: fora.get(m.id) }), r = resumirPlano(ctx, plano);
-      if (r.itens) cands.push({ id: m.id, nome: m.nome, score: r.score });
+  return { ult, ultDe: id => ult.has(id) ? ult.get(id) : null, nuncaDe: id => !tem.has(id) && !ult.has(id), tem };
+}
+/** Hoje (exato) e projeção dos próximos dias. A projeção supõe que cada dia previsto foi feito, com o resultado mais provável de cada conhecimento
+    (lembra se a chance estimada é ≥ 50%), numa CÓPIA em memória: revisões voltam, limites semanais vencem e nada é gravado. */
+export function projetar(cen, cfg) {
+  const aux = historicoMaterias(cen, cfg), hoje = planoDoDia(cen, cfg, aux), res = [hoje], virt = new Map(), ult = new Map(aux.ult);
+  const ultDe = id => ult.has(id) ? ult.get(id) : null, nuncaDe = id => aux.nuncaDe(id) && !ult.has(id);
+  const simular = (x, dia) => {
+    const c = cen.get(x.id); let b = virt.get(x.id); if (!b) virt.set(x.id, b = Object.assign({}, c.base, { resp: c.base.resp.slice(), mem: new Map(c.base.mem) }));
+    const rel = new Map(c.ctx0.nucleos.map(n => [n.k, n.rel]));
+    for (const it of x._est.itens) {
+      const est = b.mem.get(it.k) || null, nota = est && M.rNoDia(est, dia) < 0.5 ? 1 : 3;
+      b.mem.set(it.k, Object.assign({ k: it.k, materia: x.id }, M.responder(est, nota, dia, { ret: retDe(rel.get(it.k)), variar: it.k })));
+      b.resp.push({ u: it.u, k: it.k, d: dia, md: it.tipo === "nova" ? "nova" : "rev", pl: it.pool, ms: x._est.seg * 1000, msc: 0, previsto: true });
     }
+    ult.set(x.id, dia);
+  };
+  if (!hoje.voluntario) hoje.itens.forEach(x => simular(x, cfg.dia));
+  for (let i = 1; i < (cfg.dias || 1); i++) {
+    const d = cfg.dia + i, over = cfg.over && cfg.over(d), alem = !!(cfg.alem && cfg.alem(d)), cands = candidatas(cen, cfg, d, virt, ultDe), porId = new Map(cands.map(c => [c.id, c]));
     let escolha, pedido = 0, ajustado = false;
-    if (forcado) {   // personalizado: respeita o que falta da meta, a não ser que a pessoa escolha ultrapassar (ou a meta já tenha sido cumprida)
-      let rest = alem || voluntario ? Infinity : restante; escolha = [];
-      for (const id of forcado.filter(id => cen.has(id))) {
-        const q = cfg.minDe(id); pedido += q; const mn = Math.min(q, Math.floor(rest));
-        if (mn < 5) { ajustado = true; continue; } if (mn < q) ajustado = true; escolha.push({ id, minutos: mn, retomar: false }); rest -= mn;
+    if (over) {
+      let rest = alem ? Infinity : cfg.meta; escolha = [];
+      for (const id of over.filter(id => porId.has(id)).sort((a, b) => porId.get(b).score - porId.get(a).score)) {
+        const q = cfg.minDe(id), mn = Math.min(q, Math.floor(rest)); pedido += q;
+        if (mn < 5) { ajustado = true; continue; } if (mn < q) ajustado = true; escolha.push({ id, minutos: mn }); rest -= mn;
       }
-    } else escolha = escolherMaterias(cands, { orcamento: voluntario ? 30 : restante, dia: d, ult, nunca, minDe: cfg.minDe });
-    const itens = escolha.map(e => {
-      const c = cen.get(e.id), { ctx, plano } = planejarMateria(c, e.minutos, { dia: d, fora: fora.get(e.id) }), r = resumirPlano(ctx, plano), prim = nunca(e.id), parada = ult.has(e.id) ? d - ult.get(e.id) : null;
-      plano.itens.forEach(it => fora.get(e.id).add(it.k)); ult.set(e.id, d);
-      return { id: e.id, nome: c.m.nome, minutos: e.minutos, retomar: e.retomar && !prim, nunca: prim, diasParada: parada, modulos: r.modulos, comece: r.comece, nItens: r.itens, score: r.score };
-    });
-    const minutos = itens.reduce((s, x) => s + x.minutos, 0);
-    res.push({ dia: d, voluntario, personalizado: !!forcado, minutos, itens, restante, ajustado: !!forcado && ajustado && !alem, pedido, alem: !!forcado && alem && !voluntario ? Math.max(0, pedido - restante) : 0 });
+    } else escolha = escolherMaterias(cands.filter(c => c.itens), { orcamento: cfg.meta, dia: d, ult, nunca: nuncaDe, minDe: cfg.minDe });
+    const itens = escolha.map(e => montarItem(cen, cfg, porId.get(e.id), e, d, virt, ultDe, nuncaDe)); itens.forEach(x => simular(x, d));
+    res.push({ dia: d, voluntario: false, personalizado: !!over, minutos: itens.reduce((s, x) => s + x.minutos, 0), itens, feitas: [], fora: [], restante: cfg.meta, ajustado: !!over && ajustado && !alem, pedido, alem: !!over && alem ? Math.max(0, pedido - cfg.meta) : 0 });
   }
   return res;
 }

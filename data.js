@@ -493,7 +493,8 @@ export async function exportarHistorico(materiaId) {
 // Ficam de fora, como no v1: pontos de recuperação, registro de operações e as marcas de controle do próprio backup
 // (restaurá-las liberaria a trava de backup sem um backup novo). Nada disso faz parte do estado de estudo.
 const DADOS_V1 = ["materias", "lacunas", "arquivadas", "progresso", "orfaos"];
-const CONTROLE_META = ["ultimoBackup", "ultimoBackupCompleto", "respostasDesdeBackup"];
+const PLANO_DIA = "pref:planoDia"; // lista de matérias sugeridas hoje: refeita a cada dia, não entra em backup nem em ponto de recuperação
+const CONTROLE_META = ["ultimoBackup", "ultimoBackupCompleto", "respostasDesdeBackup", PLANO_DIA];
 const metaPersistente = x => !!x && typeof x.k === "string" && !CONTROLE_META.includes(x.k);
 const TODAS = DADOS_V1.concat(DB.STORES_NOVAS);
 export async function criarBackup(appVersao) {
@@ -555,7 +556,7 @@ export async function restaurarBackup(plano, opcoes = {}) {
   await DB.run(TODAS.concat(["recuperacao", "registro", "meta"]), t => {
     pontoRecuperacao(t, "Antes de restaurar um backup completo", null, snapTudo(atual));
     TODAS.forEach(s => t.clear(s));
-    atual.meta.forEach(x => t.del("meta", x.k));
+    atual.meta.forEach(x => t.del("meta", x.k)); t.del("meta", PLANO_DIA);
     o.materias.forEach(x => t.put("materias", x)); o.lacunas.forEach(x => t.put("lacunas", x)); (o.arquivadas || []).forEach(x => t.put("arquivadas", x));
     o.progresso.forEach(x => t.put("progresso", x)); (o.orfaos || []).forEach(x => { const y = Object.assign({}, x); delete y.n; t.add("orfaos", y); });
     if (v2) DB.STORES_NOVAS.forEach(s => (o[s] || []).forEach(x => t.put(s, x)));
@@ -598,6 +599,7 @@ export async function restaurarPonto(n, opcoes = {}) {
   }
   // 1.2.0: pontos “tudo” guardam também as stores novas e o meta persistente (`novas`); pontos antigos, sem `novas`, não as tocam
   await DB.run(TODAS.concat(["recuperacao", "registro", "meta"]), t => {
+    t.del("meta", PLANO_DIA);
     pontoRecuperacao(t, `Antes de voltar ao ponto de ${new Date(r.criadoEm).toLocaleString("pt-BR")}`, r.escopo === "tudo" ? null : r.materias, d.soProgresso ? { materias: [], lacunas: [], arquivadas: [], progresso: atual.progresso, orfaos: [], soProgresso: true } : r.escopo === "tudo" ? snapTudo(atual) : { materias: atual.materias, lacunas: atual.lacunas, arquivadas: atual.arquivadas, progresso: atual.progresso, orfaos: atual.orfaos, orfaosAusentes: ausentes, novas: novasAtual });
     if (r.escopo === "tudo") {
       DADOS_V1.forEach(s => t.clear(s));
@@ -883,6 +885,7 @@ export async function gerarIndice(appVersao, partOfFn) {
 export async function apagarConteudo() {
   const atual = await criarBackup("antes-de-apagar");
   await DB.run(TODAS.concat(["recuperacao", "registro", "meta"]), t => {
+    t.del("meta", PLANO_DIA);
     pontoRecuperacao(t, "Antes de apagar o conteúdo do aparelho", null, snapTudo(atual));
     TODAS.forEach(s => t.clear(s));
     t.put("meta", { k: "respostasDesdeBackup", v: 0 });

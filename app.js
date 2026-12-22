@@ -4,11 +4,11 @@ import * as S from "./srs.js";
 import * as X from "./data.js";
 import * as SS from "./sessao.js";
 import { criarQuiz, FS_OPCOES } from "./quiz.js";
-import { viewInicio } from "./inicio.js";
+import { viewInicio, montarPlano } from "./inicio.js";
 import { viewPlano, ajustesHTML, bindAjustes, diaDeISO } from "./planoui.js";
 import * as EU from "./estatui.js";
 
-export const APP_VERSION = "1.2.1";
+export const APP_VERSION = "1.2.2";
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const fmt = s => esc(s).replace(/\*\*(.+?)\*\*/g, "<mark>$1</mark>").replace(/\n/g, "<br>");
@@ -302,25 +302,8 @@ function viewHome() { SESSION = null; setTop("Estudos TJ-SP", false); return vie
 async function viewStats() {
   SESSION = null; setTop("Estatísticas", false);
   if (!MATS.size) { $("view").innerHTML = `<div class="box"><p>Importe as lacunas primeiro (Gerenciamento).</p></div>`; return; }
-  const t = S.today();
-  let rows = "", T = aggU([]);
-  const totals = { n: 0, seen: 0, dom: 0, ok: 0, er: 0, due: 0 };
-  for (const M of MATS.values()) { const a = aggU(ACTIVE.get(M.id) || []); ["n", "seen", "dom", "ok", "er", "due"].forEach(k => totals[k] += a[k]);
-    rows += `<tr><td>${esc(M.nome)}</td><td class="n">${a.n}</td><td class="n">${a.seen}</td><td class="n">${a.dom}</td><td class="n">${a.pct === null ? "–" : a.pct + "%"}</td><td class="n">${a.due}</td></tr>`; }
-  const tt = totals.ok + totals.er;
-  rows += `<tr><th>Total</th><th class="n">${totals.n}</th><th class="n">${totals.seen}</th><th class="n">${totals.dom}</th><th class="n">${tt ? Math.round(totals.ok / tt * 100) + "%" : "–"}</th><th class="n">${totals.due}</th></tr>`;
-  const fut = new Array(15).fill(0); let atras = 0;
-  for (const set of ACTIVE.values()) for (const u of set) { const s = PR.get(u); if (!s || s[0] !== "c") continue; const k = s[2] - t; if (k < 0) atras++; else if (k < 15) fut[k]++; }
-  const mx = Math.max(1, ...fut);
-  const piores = [];
-  for (const set of ACTIVE.values()) for (const u of set) { const s = PR.get(u); if (s && s[4] > 0) piores.push([u, s]); }
-  piores.sort((a, b) => b[1][4] - a[1][4] || a[1][3] - b[1][3]);
-  const top = piores.slice(0, 15);
-  const txt = top.length ? await DB.getMany("lacunas", top.map(x => x[0])) : [];
-  let novo = ""; let DD = null; try { DD = await EU.carregar(H); novo = await EU.viewEstat(H, DD); } catch (e) { novo = `<div class="box"><p>Não foi possível calcular as estatísticas novas.</p></div>`; }
-  $("view").innerHTML = novo + `<div class="box"><h2>Sistema anterior (somente leitura)</h2><div class="cards">${[...MATS.values()].map(M => { const a = aggU(ACTIVE.get(M.id) || []); return `<p><b>${esc(M.nome)}</b><br>${a.n} lacunas · ${a.seen} vistas · ${a.dom} dominadas · acerto ${a.pct === null ? "–" : a.pct + "%"}</p>`; }).join("")}</div></div><div class="box" hidden><table class="rep"><tr><th>Matéria</th><th class="n">Lacunas</th><th class="n">Vistas</th><th class="n">Dominadas</th><th class="n">Acerto</th><th class="n">Hoje</th></tr>${rows}</table><p class="hint">Acerto = acertos ÷ (acertos + erros) de todas as respostas registradas.</p></div>
-  <div class="box"><h2>Revisões dos próximos dias</h2><div class="bars">${fut.map((n, k) => `<div><span>${k === 0 ? "hoje" : k === 1 ? "amanhã" : diaBR(t + k)}</span><i style="width:${n / mx * 100}%"></i><b>${n + (k === 0 ? atras : 0)}</b></div>`).join("")}</div></div>
-  <div class="box"><h2>Lacunas que você mais erra</h2>${top.length ? `<div class="list">${top.map((x, i) => { const L = txt[i]; return `<p><b class="er">${x[1][4]} ${x[1][4] === 1 ? "erro" : "erros"}</b> · ${x[1][3]} acertos · ${esc((MATS.get(x[0].split(":")[0]) || {}).nome)}<br>${L ? esc(L.enunciado.replace(/___/g, "____").slice(0, 180)) : esc(x[0])}</p>`; }).join("")}</div>` : `<p>Nenhum erro registrado.</p>`}</div>`;
+  let novo = "", DD = null; try { DD = await EU.carregar(H); novo = await EU.viewEstat(H, DD); } catch (e) { DD = null; novo = `<div class="box"><p>Não foi possível calcular as estatísticas agora. Suas respostas continuam guardadas.</p></div>`; console.error(e); }
+  $("view").innerHTML = novo;
   if (DD) EU.ligar(H, DD);
 }
 
@@ -367,6 +350,7 @@ async function viewManage(open) {
   ${sec("corr", "Corrigir lacunas (JSON de correções)", `<p>Aplica um arquivo <span class="mono">tj-correcoes</span>: editar, adicionar, arquivar, restaurar ou excluir lacunas. O progresso de cada lacuna é preservado (na exclusão ele vai para os registros órfãos).</p><div class="hrow"><button class="pri" id="btCor">Escolher arquivo de correções</button></div><div id="corOut"></div>`)}
   ${sec("busca", "Procurar, arquivar ou excluir uma lacuna", `<select id="selBusca"><option value="">Todas as matérias</option>${opts}</select><input type="search" id="qBusca" placeholder="Texto ou código da lacuna"><div class="hrow"><button id="btBusca">Procurar</button><label style="display:flex;gap:6px;align-items:center;font-size:14px"><input type="checkbox" id="cbArq"> incluir arquivadas</label></div><div id="buscaOut"></div>`)}
   ${sec("rec", "Pontos de recuperação", `<p class="hint">Criados automaticamente antes de cada operação. Ficam os 5 mais recentes.</p><div id="recOut"></div>`)}
+  ${sec("antigo", "Sistema anterior (somente leitura)", `<p class="hint">Os registros do sistema anterior continuam guardados e entram nos backups. Eles não contam nas Estatísticas nem no plano.</p>${[...MATS.values()].map(M => { const a = aggU(ACTIVE.get(M.id) || []); return a.n ? `<p><b>${esc(M.nome)}</b><br>${a.n} lacunas · ${a.seen} vistas · ${a.dom} dominadas · acerto ${a.pct === null ? "–" : a.pct + "%"}</p>` : ""; }).join("") || "<p>Nada do sistema anterior neste aparelho.</p>"}`)}
   ${sec("integ", "Verificar integridade", `<div class="hrow"><button class="pri" id="btInt">Verificar agora</button></div><div id="intOut"></div>`)}
   ${sec("orf", "Registros órfãos (histórico sem lacuna correspondente)", `<div id="orfOut"></div>`)}
   ${sec("upd", "Atualizações do aplicativo", `<div id="updOut"></div><div class="hrow"><button id="btUpd">Procurar atualização</button></div>`)}
@@ -570,7 +554,7 @@ const H = {
   limite: () => { const d = diaDeISO(PREF.get("pref:prova") || ""); return d == null ? null : d - 1; }, // véspera da prova
   nMateriasG2: () => [...G2N.values()].filter(n => n > 0).length || 1,
   respostaGravada: () => { respostasDesdeBackup++; DB.setMeta("respostasDesdeBackup", respostasDesdeBackup).catch(() => {}); },
-  sair: () => go({ v: "home" }), sessaoEncerrada: () => {},
+  sair: () => go({ v: "home" }), sessaoEncerrada: () => {}, planoHoje: async () => { const p = await montarPlano(H); return p && p.hoje; },
   iniciarSessao: cfg => QZ.iniciar(cfg), retomarSessao: snap => QZ.retomarSessao(snap)
 };
 const QZ = criarQuiz(H);
