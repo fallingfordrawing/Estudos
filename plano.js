@@ -19,6 +19,7 @@ export const PADRAO = Object.freeze({
   fracFolga: 1.0,                                      // sessão que acabaria cedo: novas extras até 100% da capacidade prevista
   pisoNovasRecentes: 0.35,                             // reserva flexível às novas da semana (sobra redistribuída)
   fracCobertura: 0.3,                                  // parte das novas reservada a núcleos antigos nunca vistos
+  pisoCobertura: 0.08,                                 // 1.2.2: ~8% do bloco para núcleos antigos nunca vistos, mesmo com muita revisão acumulada
   fimNovasAntes: 14, pNova: 0.3, adiantarDias: 2, adiantarFracao: 0.66, tamRef: 0, // 1.2.2: só adianta revisão que já cumpriu ~2/3 do intervalo
   fracNovasMedia: 0.2,                                 // parte das novas reservada à relevância média (aprovado: 20%), medida na semana
   novasFolgaReta: true,                                // reta final: sobra de tempo também para novas de relevância alta (aprovado)
@@ -124,6 +125,15 @@ export function portaNovas(ctx, ativos, P, frac = P.fracCapacidade) {
   return { novasSemana, novasSessao: Math.max(0, Math.round((novasSemana + hoje) / Math.max(ctx.sessoesSemana, 1)) - hoje), carga, cap };
 }
 
+// 1.2.2: conteúdo antigo nunca visto reveza entre os módulos, dentro de cada relevância: primeiro o módulo com a menor fração já apresentada, ponderada pela incidência.
+// Antes, um módulo inteiro era esgotado antes de o seguinte começar, e alguns nunca começavam.
+function porModulo(lista, ativos, P) {
+  const mods = new Map(), id = n => relDe(n) + "|" + n.mod;
+  for (const n of ativos) { let x = mods.get(id(n)); if (!x) mods.set(id(n), x = { tot: 0, vis: 0 }); x.tot++; if (n.est) x.vis++; }
+  const vez = new Map(lista.map(x => { const q = mods.get(id(x.n)); return [x, ++q.vis / q.tot / pesoInc(x.n, P)]; }));
+  return lista.slice().sort((a, b) => rank(a.n.rel) - rank(b.n.rel) || vez.get(a) - vez.get(b)); // empates seguem a ordem anterior
+}
+
 // Reserva uma fração das novas para a relevância média, contada na semana (não só na sessão) e arredondada ao mais próximo:
 // com 10%, a 1ª nova de média entra por volta da 5ª nova da semana e depois a cada ~10. Sem alta disponível, a média segue normalmente.
 function intercalar(lista, frac, feitas = { alta: 0, media: 0 }) {
@@ -182,7 +192,7 @@ export function planejarSessao(ctx) {
   const porNova = (a, b) => rank(a.n.rel) - rank(b.n.rel) || (b.n.teoria ?? -1e9) - (a.n.teoria ?? -1e9) || (a.n.ordem ?? 0) - (b.n.ordem ?? 0) || (a.n.k < b.n.k ? -1 : 1);
   for (const l of ["rec", "man", "dif", "gar", "adi"]) { c[l].sort(porPr); for (const x of c[l]) x.pool = l; }
   for (const x of c.novRec) x.pool = "rec"; for (const x of c.novCob) x.pool = "man";
-  c.novRec.sort(porNova); c.novCob.sort(porNova);
+  c.novRec.sort(porNova); c.novCob = porModulo(c.novCob.sort(porNova), ativos, P);
   if (P.fracNovasMedia > 0) {
     const fs = ctx.novasSemana || { alta: 0, media: 0 }; // novas já apresentadas na matéria nos últimos 6 dias
     c.novRec = intercalar(c.novRec, P.fracNovasMedia, fs); c.novCob = intercalar(c.novCob, P.fracNovasMedia, fs);
@@ -193,6 +203,8 @@ export function planejarSessao(ctx) {
   nCob = Math.min(c.novCob.length, porta.novasSessao - nRec);
   const piso = Math.max(0, Math.min(Math.floor(P.pisoNovasRecentes * B / seg), Math.floor(P.pisoNovasRecentes * (ctx.minutosBloco || ctx.minutos) * 60 / seg) - (ctx.novasHoje || 0)));
   nRec = Math.max(nRec, Math.min(piso, c.novRec.length));
+  const pisoCob = Math.min(c.novCob.length, Math.max(0, Math.min(Math.round(P.pisoCobertura * B / seg), Math.round(P.pisoCobertura * (ctx.minutosBloco || ctx.minutos) * 60 / seg) - (ctx.novasHoje || 0)) - nRec));
+  nCob = Math.max(nCob, pisoCob);
   const maxNovas = Math.max(0, Math.ceil(P.novasMaxBloco * Math.max(ctx.minutosBloco || ctx.minutos, 5) / 15) - (ctx.novasBloco || 0));
   const escolhidos = [], usados = new Set(); let t = 0;
   const nNovas = () => escolhidos.filter(e => e.tipo === "nova").length;
@@ -215,6 +227,7 @@ export function planejarSessao(ctx) {
   // as novas da semana dentro do piso vêm antes das revisões menos urgentes do pool de recentes
   const tetoPiso = t + B * P.pisoNovasRecentes;
   for (const x of c.novRec.slice(0, Math.min(piso, c.novRec.length))) pega(x, "rec", "nova", tetoPiso);
+  const tetoCob = t + B * P.pisoCobertura + seg; for (const x of c.novCob.slice(0, pisoCob)) pega(x, "man", "nova", tetoCob);
   const livre = B - t;
   for (const pool of ["rec", "dif", "man"]) {
     const teto = Math.min(B, t + livre * alvo[pool] / somaAlvo);
@@ -268,11 +281,11 @@ export function estimarCobertura(ctx) {
    A soma das prioridades ÷ minutos favorecia matérias de questões rápidas e conteúdo novo (cada nova vale 0,30; uma revisão no vencimento, 0,10).
    Aqui cada critério vai de 0 a 1, medido em TEMPO de estudo, e tem peso máximo próprio: nenhum domina os demais. Não muda memória, agenda nem o que entra na sessão. */
 export const PESOS_MATERIA = Object.freeze({ revisao: 0.3, prova: 0.3, volta: 0.2, dificuldade: 0.15, recente: 0.05 });
-export const REF_MATERIA = Object.freeze({ risco: 0.3, volta: 7, provaRef: 2.8e-4, fragilMin: 8 });
+export const REF_MATERIA = Object.freeze({ risco: 0.3, volta: 7, provaRef: 2.8e-4, fatiaLivre: 1.5, fragilMin: 8 });
 // Questões por matéria na última prova (2025), confirmadas pela previsão do professor (MAPEAMENTO_VUNESP §1). Matéria fora da lista: peso neutro.
 export const QUESTOES_PROVA = Object.freeze({ lp: 16, info: 9, adm: 6, pp: 5, pc: 5, dc: 5, ncgj: 5, penal: 4, atu: 2.5 }); // Atualidades: 2 a 3 das 4 (o resto é Estatuto da PCD)
 export const QUESTOES_PADRAO = 5;
-/** o: {valor: questões da prova que o conteúdo rende (SS.valorProva), ultima: dia da última prática ou null, minutos: bloco}. Devolve {score, partes, n}. */
+/** o: {valor: questões da prova que o conteúdo rende (SS.valorProva), fatia: tempo recente ÷ fatia da prova (fatiaTempo), ultima: dia da última prática ou null, minutos: bloco}. Devolve {score, partes, n}. */
 export function avaliarMateria(ctx, o = {}) {
   const P = { ...PADRAO, ...(ctx.params || {}) }, R = REF_MATERIA, { dia } = ctx, B = (o.minutos || 15) * 60, seg = ctx.segMedio || ctx.segResp;
   const peso = n => P.pesoRel[relDe(n)] * pesoInc(n, P), cl = x => Math.max(0, Math.min(1, x));
@@ -293,7 +306,7 @@ export function avaliarMateria(ctx, o = {}) {
     dificuldade: (cl(dif / B) + n.frageis / Math.max(n.vistos, R.fragilMin)) / 2, // dificuldades prontas para voltar + parcela do que foi visto que segue frágil
     recente: Math.max(0, ...[...mods.values()].map(m => m.novo * m.falta / m.tot)), // teoria de até 7 dias: quanto mais nova e menos praticada, maior
     volta: n.diasParada == null ? 1 : cl(n.diasParada / R.volta),
-    prova: cl((o.valor || 0) / Math.max(ctx.nucleos.length, 1) / seg / R.provaRef) * cl((n.nunca + n.vencidos) * seg / B) }; // questões que o conteúdo disponível costuma render por tempo de estudo, enquanto houver o que praticar
+    prova: cl((o.valor || 0) / Math.max(ctx.nucleos.length, 1) / seg / R.provaRef) * cl((n.nunca + n.vencidos) * seg / B) * cl(R.fatiaLivre - (o.fatia ?? 1) / 2) }; // questões que o conteúdo disponível costuma render por tempo de estudo, enquanto houver o que praticar; perde força quando a matéria já recebeu bem mais tempo do que a sua fatia da prova
   let score = 0; for (const k in PESOS_MATERIA) score += PESOS_MATERIA[k] * partes[k];
   return { score, partes, n };
 }

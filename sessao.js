@@ -381,11 +381,21 @@ export function valorProva(c, ctx) {
   if (!n) return q;
   return q * Math.min(1, [...temas.values()].reduce((s, p) => s + p, 0) / 100 * ctx.nucleos.length / n);
 }
+/** Tempo dos últimos 14 dias (antes de `dia`) de cada matéria ÷ a sua fatia das questões da prova: 1 = proporcional. Com pouco histórico, fica perto de 1. */
+export function fatiaTempo(cen, mats, dia, virt) {
+  const tm = new Map(), q = id => P.QUESTOES_PROVA[id] ?? P.QUESTOES_PADRAO, PREVIO = 120 * 60000; let T = 0, Q = 0;
+  for (const m of mats) if (cen.has(m.id)) {
+    let t = 0; for (const r of ((virt && virt.get(m.id)) || cen.get(m.id).base).resp) if (eRev(r) && r.d < dia && r.d >= dia - 14) t += (r.ms || 0) + (r.msc || 0);
+    tm.set(m.id, t); T += t; Q += q(m.id);
+  }
+  return id => { const s = q(id) / Q; return (tm.get(id) + PREVIO * s) / (T + PREVIO) / s; };
+}
 /** Lista de matérias com nota e estado no dia. `virt`: Map de bases com respostas previstas (projeção). */
 function candidatas(cen, cfg, dia, virt, ultDe) {
+  const fatia = fatiaTempo(cen, cfg.mats, dia, virt);
   return cfg.mats.filter(m => cen.has(m.id)).map(m => {
     const c = cen.get(m.id), alvo = cfg.minDe(m.id), base = virt && virt.get(m.id), { ctx, plano } = planejarMateria(c, alvo, { dia, base });
-    const av = P.avaliarMateria(ctx, { valor: valorProva(c, ctx), ultima: ultDe(m.id), minutos: alvo });
+    const av = P.avaliarMateria(ctx, { valor: valorProva(c, ctx), fatia: fatia(m.id), ultima: ultDe(m.id), minutos: alvo });
     return { id: m.id, nome: m.nome, score: av.score, av, itens: plano.itens.length };
   });
 }
