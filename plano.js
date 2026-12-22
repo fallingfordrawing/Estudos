@@ -267,32 +267,33 @@ export function estimarCobertura(ctx) {
 /* ---------- 1.2.2: necessidade de cada MATÉRIA (qual estudar hoje) ----------
    A soma das prioridades ÷ minutos favorecia matérias de questões rápidas e conteúdo novo (cada nova vale 0,30; uma revisão no vencimento, 0,10).
    Aqui cada critério vai de 0 a 1, medido em TEMPO de estudo, e tem peso máximo próprio: nenhum domina os demais. Não muda memória, agenda nem o que entra na sessão. */
-export const PESOS_MATERIA = Object.freeze({ revisao: 0.35, dificuldade: 0.15, recente: 0.1, cobertura: 0.15, volta: 0.25 });
-export const REF_MATERIA = Object.freeze({ risco: 0.3, volta: 7, respostasPorNova: 3.5, horizonteSemProva: 90, fragilMin: 8 });
-/** o: {ultima: dia da última prática ou null, meta: min/dia, nMaterias, minutos: bloco}. Devolve {score, partes, n}. */
+export const PESOS_MATERIA = Object.freeze({ revisao: 0.3, prova: 0.3, volta: 0.2, dificuldade: 0.15, recente: 0.05 });
+export const REF_MATERIA = Object.freeze({ risco: 0.3, volta: 7, provaRef: 2.8e-4, fragilMin: 8 });
+// Questões por matéria na última prova (2025), confirmadas pela previsão do professor (MAPEAMENTO_VUNESP §1). Matéria fora da lista: peso neutro.
+export const QUESTOES_PROVA = Object.freeze({ lp: 16, info: 9, adm: 6, pp: 5, pc: 5, dc: 5, ncgj: 5, penal: 4, atu: 2.5 }); // Atualidades: 2 a 3 das 4 (o resto é Estatuto da PCD)
+export const QUESTOES_PADRAO = 5;
+/** o: {valor: questões da prova que o conteúdo rende (SS.valorProva), ultima: dia da última prática ou null, minutos: bloco}. Devolve {score, partes, n}. */
 export function avaliarMateria(ctx, o = {}) {
-  const P = { ...PADRAO, ...(ctx.params || {}) }, R = REF_MATERIA, { dia, limite } = ctx, B = (o.minutos || 15) * 60, seg = ctx.segMedio || ctx.segResp;
+  const P = { ...PADRAO, ...(ctx.params || {}) }, R = REF_MATERIA, { dia } = ctx, B = (o.minutos || 15) * 60, seg = ctx.segMedio || ctx.segResp;
   const peso = n => P.pesoRel[relDe(n)] * pesoInc(n, P), cl = x => Math.max(0, Math.min(1, x));
   const n = { vencidos: 0, dificeis: 0, persistentes: 0, recentes: 0, nunca: 0, vistos: 0, frageis: 0, diasParada: o.ultima == null ? null : dia - o.ultima };
-  let rev = 0, dif = 0, cob = 0; const mods = new Map();
+  let rev = 0, dif = 0; const mods = new Map();
   for (const x of ctx.nucleos) {
     const rc = recente(x, dia, P); let m = null;
     if (rc) { m = mods.get(x.mod); if (!m) mods.set(x.mod, m = { tot: 0, falta: 0, novo: 1 - (dia - x.teoria) / (P.diasRecente + 1) }); m.tot += peso(x); }
-    if (!x.est) { if (relDe(x) !== "baixa") { n.nunca++; cob += seg * R.respostasPorNova; } if (rc) { n.recentes++; m.falta += peso(x); } continue; }
+    if (!x.est) { if (relDe(x) !== "baixa") n.nunca++; if (rc) { n.recentes++; m.falta += peso(x); } continue; }
     n.vistos++; const dc = dificil(x, dia, P), pe = persistente(x, dia, P); if (dc) n.frageis++; if (pe) n.persistentes++;
     if (dia < x.est.prox || bloqueado(x, dia, P)) continue;
     n.vencidos++; rev += seg * peso(x) * cl((1 - M.rNoDia(x.est, dia)) / R.risco);
     if (dc) { n.dificeis++; dif += seg * peso(x) * (pe ? 2 : 1); }
     if (rc) { n.recentes++; m.falta += peso(x); }
   }
-  // cobertura: tempo para apresentar e firmar o que falta (alta e média) ÷ tempo que caberia à matéria até o fim das novas
-  const dias = limite != null ? limite - P.fimNovasAntes - dia : R.horizonteSemProva, cabe = Math.max(dias, 1) * (o.meta || 60) * 60 / Math.max(o.nMaterias || 1, 1);
   const partes = {
     revisao: cl(rev / B),                                            // tempo de revisões em risco que já podem ser feitas ÷ bloco
     dificuldade: (cl(dif / B) + n.frageis / Math.max(n.vistos, R.fragilMin)) / 2, // dificuldades prontas para voltar + parcela do que foi visto que segue frágil
     recente: Math.max(0, ...[...mods.values()].map(m => m.novo * m.falta / m.tot)), // teoria de até 7 dias: quanto mais nova e menos praticada, maior
-    cobertura: dias > 0 ? cl(cob / cabe) : 0,
-    volta: n.diasParada == null ? 1 : cl(n.diasParada / R.volta) };
+    volta: n.diasParada == null ? 1 : cl(n.diasParada / R.volta),
+    prova: cl((o.valor || 0) / Math.max(ctx.nucleos.length, 1) / seg / R.provaRef) * cl((n.nunca + n.vencidos) * seg / B) }; // questões que o conteúdo disponível costuma render por tempo de estudo, enquanto houver o que praticar
   let score = 0; for (const k in PESOS_MATERIA) score += PESOS_MATERIA[k] * partes[k];
   return { score, partes, n };
 }

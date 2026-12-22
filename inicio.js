@@ -36,8 +36,8 @@ export function porQueHoje(it) {
   const n = it.av && it.av.n; if (!n) return "";
   const t = { revisao: n.vencidos ? pl(n.vencidos, "conhecimento no momento de rever", "conhecimentos no momento de rever") : "",
     dificuldade: n.frageis ? pl(n.frageis, "ponto pede reforço", "pontos pedem reforço") : "", recente: "teoria estudada há pouco",
-    cobertura: n.vistos ? "ainda há bastante conteúdo por conhecer" : "", volta: it.nunca ? "matéria ainda sem prática" : it.diasParada > 1 ? `última prática há ${it.diasParada} dias` : "" };
-  return it.porque.slice().sort((a, b) => (a === "cobertura") - (b === "cobertura")).map(k => t[k]).filter(Boolean).slice(0, 3).join(" · "); // conteúdo por conhecer vale para quase todas: fica por último
+    prova: it.av.partes.prova >= 0.7 ? "conteúdo com bom peso na prova" : "", volta: it.nunca ? "matéria ainda sem prática" : it.diasParada > 1 ? `última prática há ${it.diasParada} dias` : "" };
+  return it.porque.slice().sort((a, b) => (a === "prova") - (b === "prova")).map(k => t[k]).filter(Boolean).slice(0, 3).join(" · "); // o peso na prova muda pouco de um dia para outro: fica por último
 }
 /** Cartão de uma matéria na sugestão (ou no cronograma): nome, tempo, módulos, motivos; detalhes expansíveis. */
 export function cartaoMateria(it, H, o = {}) {

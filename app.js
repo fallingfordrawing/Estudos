@@ -555,7 +555,7 @@ const H = {
   nMateriasG2: () => [...G2N.values()].filter(n => n > 0).length || 1,
   respostaGravada: () => { respostasDesdeBackup++; DB.setMeta("respostasDesdeBackup", respostasDesdeBackup).catch(() => {}); },
   sair: () => go({ v: "home" }), sessaoEncerrada: () => {}, planoHoje: async () => { const p = await montarPlano(H); return p && p.hoje; },
-  iniciarSessao: cfg => QZ.iniciar(cfg), retomarSessao: snap => QZ.retomarSessao(snap)
+  iniciarSessao: cfg => { const g = SS.registrarInicio(PREF.get(SS.CHAVE_DIA), cfg, S.today()); if (g) setPref(SS.CHAVE_DIA, g); return QZ.iniciar(cfg); }, retomarSessao: snap => QZ.retomarSessao(snap)
 };
 const QZ = criarQuiz(H);
 
