@@ -1,6 +1,7 @@
 // estatisticas.js — Etapa 4.5: indicadores puros (sem DOM e sem banco). Usa só respostas, memoria e lacunas já existentes.
 // Revisão inteligente = md "rev"/"nova". Treino livre e repescagem entram só em "livre" e nunca em aprendizagem, recuperação, cobertura ou memória.
 import * as M from "./memoria.js";
+import * as P from "./plano.js";
 
 export const REG = md => md === "rev" || md === "nova";
 export const MIN_RESP = 10, MIN_ATIV = 5, MIN_DIAS = 2;
@@ -86,8 +87,55 @@ export function faixa(est, hoje) {
 /** Cobertura por núcleos únicos: nucleos = [{k, materia}], mem = Map k -> estado. */
 export function cobertura(nucleos, mem, hoje) {
   const seen = new Set(), por = {};
-  for (const n of nucleos) { if (seen.has(n.k)) continue; seen.add(n.k); const e = mem.get(n.k), p = por[n.materia] || (por[n.materia] = { total: 0, nunca: 0, aprendendo: 0, reforco: 0, dominado: 0, faixas: { firme: 0, estavel: 0, consolidando: 0, reforcar: 0 } });
+  for (const n of nucleos) { if (seen.has(n.k)) continue; seen.add(n.k); const e = mem.get(n.k), p = por[n.materia] || (por[n.materia] = { total: 0, nunca: 0, aprendendo: 0, reforco: 0, dominado: 0, hoje: 0, faixas: { firme: 0, estavel: 0, consolidando: 0, reforcar: 0 } });
     p.total++; p[situacao(e, hoje)]++; if (e && e.prox != null && e.prox <= hoje) p.hoje++; const f = faixa(e, hoje); if (f) p.faixas[f]++; }
+  return por;
+}
+/* ---------- 1.2.2: evolução, revisões previstas, dificuldades persistentes e módulos (só o sistema novo) ---------- */
+const seguro = r => classe(r) === "normal";   // acerto sem dúvida nem chute
+/** Primeiro contato × revisões e a evolução por período: quantos conhecimentos já foram apresentados e, deles, em quantos a última resposta foi um acerto seguro.
+ *  Até 14 dias de história: um ponto por dia; depois, um por semana (até 10). */
+export function evolucao(rows, hoje) {
+  const R = rows.filter(r => REG(r.md)).sort((a, b) => a.t - b.t), o = { primeiro: { n: 0, ok: 0 }, revisao: { n: 0, ok: 0 }, passo: 1, pontos: [] };
+  if (!R.length) return o;
+  const visto = new Set(); for (const r of R) { const g = visto.has(r.k) ? o.revisao : o.primeiro; visto.add(r.k); g.n++; if (seguro(r)) g.ok++; }
+  const ini = Math.min(...R.map(r => r.d)), hist = hoje - ini + 1; o.passo = hist <= 14 ? 1 : 7;
+  const np = Math.min(o.passo === 1 ? 14 : 10, Math.ceil(hist / o.passo)), ultima = new Map(); let i = 0;
+  for (let p = np - 1; p >= 0; p--) {
+    const ate = hoje - p * o.passo, de = ate - o.passo + 1; let resp = 0;
+    for (; i < R.length && R[i].d <= ate; i++) { ultima.set(R[i].k, seguro(R[i])); if (R[i].d >= de) resp++; }
+    o.pontos.push({ de, ate, vistos: ultima.size, lembrados: [...ultima.values()].filter(Boolean).length, resp });
+  }
+  return o;
+}
+/** Dias regulares de cada núcleo nos últimos 7 dias (base dos limites de repetição). */
+function diasRecentes(rows, hoje) { const m = new Map(); for (const r of rows) if (REG(r.md) && r.d > hoje - 7) { if (!m.has(r.k)) m.set(r.k, new Set()); m.get(r.k).add(r.d); } return m; }
+/** Primeiro dia em que o núcleo pode voltar: vencimento da memória e limites de repetição do planejador. */
+export function voltaEm(est, rel, ds, hoje) {
+  for (let d = hoje; d < hoje + 60; d++) if (d >= est.prox && !P.bloqueado({ est, rel, ultDia: est.ultima, dias7: [...(ds || [])].filter(x => x > d - 7).length }, d)) return d;
+  return Math.max(est.prox, hoje + 60);
+}
+/** Revisões por dia: disponíveis agora e as que chegam nos próximos 7 dias. nucleos = [{k, rel}] */
+export function agenda(nucleos, mem, rows, hoje) {
+  const o = { agora: 0, dias: Array.from({ length: 7 }, (_, i) => ({ d: hoje + 1 + i, n: 0 })), depois: 0 }, dr = diasRecentes(rows, hoje), ja = new Set();
+  for (const n of nucleos) { const e = mem.get(n.k); if (!e || e.prox == null || ja.has(n.k)) continue; ja.add(n.k); const v = voltaEm(e, n.rel, dr.get(n.k), hoje); if (v <= hoje) o.agora++; else if (v <= hoje + 7) o.dias[v - hoje - 1].n++; else o.depois++; }
+  return o;
+}
+/** Conhecimentos com dificuldade em ≥ 2 dias diferentes e memória ainda frágil: última versão respondida, dias com erro e quando volta. */
+export function persistentes(nucleos, mem, rows, hoje, n = 5) {
+  const dr = diasRecentes(rows, hoje), ult = new Map(), ja = new Set(), out = [];
+  for (const r of rows) if (REG(r.md) && (!ult.has(r.k) || ult.get(r.k).t < r.t)) ult.set(r.k, r);
+  for (const x of nucleos) { const e = mem.get(x.k); if (!e || ja.has(x.k)) continue; ja.add(x.k); if (!P.persistente({ est: e, rel: x.rel }, hoje) || !ult.has(x.k)) continue;
+    out.push({ k: x.k, materia: x.materia, mod: x.mod, u: ult.get(x.k).u, dias: M.lapsosNaJanela(e, hoje, 30), volta: voltaEm(e, x.rel, dr.get(x.k), hoje), S: e.S }); }
+  return out.sort((a, b) => b.dias - a.dias || a.S - b.S || (a.k < b.k ? -1 : 1)).slice(0, n);
+}
+/** Matéria → módulos: conhecimentos (total, apresentados, faixas) e respostas (por classe). lac: Map u → {mod}. */
+export function porMateria(nucleos, mem, rows, lac, hoje) {
+  const novo = () => ({ total: 0, vistos: 0, resp: 0, normais: 0, duvidas: 0, chutes: 0, erros: 0, faixas: { firme: 0, estavel: 0, consolidando: 0, reforcar: 0 } });
+  const por = new Map(), pega = m => { let x = por.get(m); if (!x) por.set(m, x = Object.assign(novo(), { mods: new Map() })); return x; }, pegaM = (x, mod) => { let y = x.mods.get(mod); if (!y) x.mods.set(mod, y = novo()); return y; }, ja = new Set();
+  for (const n of nucleos) { if (ja.has(n.k)) continue; ja.add(n.k); const e = mem.get(n.k), f = e && faixa(e, hoje); const x = pega(n.materia); for (const y of [x, pegaM(x, n.mod)]) { y.total++; if (e) y.vistos++; if (f) y.faixas[f]++; } }
+  const C = { normal: "normais", duvida: "duvidas", chute: "chutes", erro: "erros" };
+  for (const r of rows) { const l = lac.get(r.u); if (!REG(r.md) || !l) continue; const x = pega(r.u.split(":")[0]); for (const y of [x, pegaM(x, l.mod)]) { y.resp++; y[C[classe(r)]]++; } }
   return por;
 }
 /** Matérias sem revisão inteligente na janela (falta de oportunidade, nunca dificuldade). */
