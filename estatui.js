@@ -4,7 +4,6 @@ import * as M from "./memoria.js";
 import * as E from "./estatisticas.js";
 import { today } from "./srs.js";
 import * as SS from "./sessao.js";
-import * as P from "./plano.js";
 
 const FAIXA = { firme: "Firme", estavel: "Estável", consolidando: "Em consolidação", reforcar: "Para reforçar" };
 const IND = { inicial: "dificuldade inicial", esquecimento: "possível esquecimento", confusao: "possível confusão recorrente" };
@@ -78,21 +77,16 @@ export function ligar(H, D) {
     a.href = URL.createObjectURL(blob); a.download = "relatorio-" + new Date().toISOString().slice(0, 10) + ".json"; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
   };
 }
-/** Plano: cobertura sem cobrança + estimativa do planejador da 4.3 (detalhe opcional). */
+/** Plano: o que já foi apresentado, por matéria, sem cobrança. A estimativa até a prova fica na projeção (1.2.3): a anterior somava o tempo de cada matéria em separado e prometia mais do que cabia. */
 export async function planoCobertura(H) {
   const D = await carregar(H), hoje = today(), cob = E.cobertura(D.nuc, D.mem, hoje), mats = Object.keys(cob), pend = E.semRevisao(D.rows, mats, E.janela(hoje));
   const lin = []; 
   for (const m of mats) {
-    const Mt = H.MATS.get(m); let det = "";
-    try {
-      const lacs = D.lacs.filter(l => l.materia === m), base = await SS.carregarBase(m, { dia: hoje, lacs, resp: D.rows });
-      const ctx = SS.montarCtx(base, { modulos: null, modDe: l => { const a = Mt._ass.get(l.assunto); return a ? a.modulo : ""; }, incDe: id => { const x = Mt._mods.get(id); return x && x.incidencia; }, limite: H.limite(), nMaterias: H.nMateriasG2(), minutos: 15 });
-      const e = P.estimarCobertura(ctx), n = e.nunca.alta + e.nunca.media;
-      if (e.cabem != null && n) det = `<p class="hint">Mantendo o ritmo atual, cerca de ${e.cabem >= n ? "todos os" : num(e.cabem) + " dos"} ${num(n)} núcleos importantes ainda não apresentados cabem até a prova. ${e.cabem >= n ? "" : "O restante pode ser priorizado depois, no seu tempo; a meta não muda sozinha."}</p>`;
-    } catch (x) {}
-    lin.push(`<details><summary>${H.esc(Mt ? Mt.nome : m)}: ${num(cob[m].total - cob[m].nunca)} de ${num(cob[m].total)} núcleos apresentados</summary>${det || '<p class="hint">Sem estimativa por enquanto.</p>'}</details>`);
+    const Mt = H.MATS.get(m), rel = new Map(D.nuc.map(n => [n.k, n])), falta = [...rel.values()].filter(n => n.materia === m && n.rel !== "baixa" && !D.mem.get(n.k)).length;
+    const det = `<p class="hint">${falta ? `${num(falta)} de relevância alta ou média ainda não ${falta === 1 ? "apresentado" : "apresentados"}. Para estimar quanto cabe até a prova, use “Simular outras disponibilidades até a prova”.` : "Todos os de relevância alta e média já foram apresentados."}</p>`;
+    lin.push(`<details><summary>${H.esc(Mt ? Mt.nome : m)}: ${num(cob[m].total - cob[m].nunca)} de ${num(cob[m].total)} núcleos apresentados</summary>${det}</details>`);
   }
   const el = document.createElement("div"); el.className = "box";
-  el.innerHTML = `<h2>Cobertura até a prova</h2>${lin.join("") || "<p>O sistema novo ainda não tem atividades neste aparelho.</p>"}${pend.length ? `<p class="hint">Sem revisão esta semana: ${pend.map(m => H.esc((H.MATS.get(m) || {}).nome || m)).join(", ")}. Quando quiser.</p>` : ""}<p class="hint">É uma estimativa para orientar, não uma previsão de nota.</p>`;
+  el.innerHTML = `<h2>Conteúdo já apresentado</h2>${lin.join("") || "<p>O sistema novo ainda não tem atividades neste aparelho.</p>"}${pend.length ? `<p class="hint">Sem revisão esta semana: ${pend.map(m => H.esc((H.MATS.get(m) || {}).nome || m)).join(", ")}. Quando quiser.</p>` : ""}`;
   H.$("view").appendChild(el);
 }

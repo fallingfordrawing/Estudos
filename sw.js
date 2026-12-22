@@ -1,10 +1,10 @@
 // sw.js — guarda o app para funcionar offline. Só guarda os ARQUIVOS DO APP; seus dados ficam no IndexedDB.
 // Ao publicar uma versão nova, mude VERSION (o navegador percebe que este arquivo mudou).
-const VERSION = "1.2.2";
+const VERSION = "1.2.3";
 // o nome do cache inclui o endereço (escopo) do app: duas cópias no mesmo usuario.github.io não apagam o cache uma da outra
 const ESCOPO = self.registration.scope;
 const CACHE = "tj-app-" + VERSION + "@" + ESCOPO;
-const FILES = ["./", "index.html", "styles.css", "app.js", "db.js", "srs.js", "data.js", "memoria.js", "plano.js", "sessao.js", "quiz.js", "inicio.js", "planoui.js", "estatisticas.js", "estatui.js", "manifest.webmanifest", "version.json",
+const FILES = ["./", "index.html", "styles.css", "app.js", "db.js", "srs.js", "data.js", "memoria.js", "plano.js", "sessao.js", "quiz.js", "inicio.js", "planoui.js", "projecao.js", "estatisticas.js", "estatui.js", "manifest.webmanifest", "version.json",
   "icon-180.png", "icon-192.png", "icon-512.png", "icon-maskable-512.png"];
 
 self.addEventListener("install", e => {

@@ -8,7 +8,7 @@ import { viewInicio, montarPlano } from "./inicio.js";
 import { viewPlano, ajustesHTML, bindAjustes, diaDeISO } from "./planoui.js";
 import * as EU from "./estatui.js";
 
-export const APP_VERSION = "1.2.2";
+export const APP_VERSION = "1.2.3";
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const fmt = s => esc(s).replace(/\*\*(.+?)\*\*/g, "<mark>$1</mark>").replace(/\n/g, "<br>");

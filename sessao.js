@@ -172,7 +172,7 @@ export function precisaReplanejar(b) {
 
 /* ---------- respostas e memória ---------- */
 export const notaDeResposta = r => M.notaDe(r);
-const retDe = rel => P.PADRAO.ret[REL.includes(rel) ? rel : "media"];
+export const retDe = rel => P.PADRAO.ret[REL.includes(rel) ? rel : "media"];
 /** Aplica a resposta declarada ao estado de memória de ANTES da resposta (sem contar duas vezes ao trocar dúvida/chute). */
 export function memoriaApos(a, r, dia) {
   if (!a.aplicou) return null;
@@ -351,6 +351,25 @@ export function escolherMaterias(cands, o) {
   for (const c of livres) { if (rest < 5) break; pega(c, false); }
   return out;
 }
+/* ---------- 1.2.3: tempo além de um bloco por matéria ----------
+   Cada matéria entra no máximo uma vez por dia. Com meta maior que a soma dos blocos, o tempo restante não era usado (com 8 matérias de 15 min, nada mudava acima de 120 min).
+   E um bloco que acabava cedo por falta do que praticar devolvia o tempo a ninguém. A sobra agora alonga os blocos, de 5 em 5 min, para as matérias com maior necessidade que ainda têm o que praticar. Metas que cabem nos blocos não mudam em nada. */
+export const BLOCO_MAX = 60;
+/** blocos: [{id, minutos}] ainda não iniciados; sobra: minutos; score(id); absorve(id): minutos que o planejador consegue ocupar hoje. Devolve {id: minutos a mais}. */
+export function alongar(blocos, sobra, score, absorve) {
+  const ext = {}, L = blocos.map(b => ({ id: b.id, min: b.minutos, s: Math.max(score(b.id), 0.01), teto: Math.min(BLOCO_MAX, absorve(b.id)) }));
+  while (sobra >= 5) {
+    const b = L.filter(x => x.min + 5 <= x.teto + 1e-9).sort((a, c) => c.s / c.min - a.s / a.min || (a.id < c.id ? -1 : 1))[0]; if (!b) break;
+    b.min += 5; sobra -= 5; ext[b.id] = (ext[b.id] || 0) + 5;
+  }
+  return ext;
+}
+/** Minutos a menos quando a matéria não tem prática para encher o bloco padrão hoje (ex.: só 6 min de revisão): o resto fica livre para outra matéria. */
+export const encurtar = (cabe, padrao) => cabe < padrao - 4 ? Math.max(5, Math.ceil(cabe)) - padrao : 0;
+/** Só vale quando a meta comporta o bloco padrão de TODAS as matérias com algo a praticar. Abaixo disso o tempo já vai para outra matéria, e encurtar só picaria o dia em blocos de 5 min. */
+export const metaCobreTudo = (cands, minDe, meta) => { const L = cands.filter(c => c.itens); return L.length > 0 && meta >= L.reduce((s, c) => s + minDe(c.id), 0); };
+const absorveDe = (cen, dia, virt) => id => planejarMateria(cen.get(id), BLOCO_MAX, { dia, base: virt && virt.get(id) }).plano.seg / 60;
+
 /* ---------- 1.2.2: blocos do dia ----------
    O dia é lido do log de respostas (não importa o caminho: Estudar agora, Estudar esta, Escolher matérias, sequência ou treino livre). */
 export const CHAVE_DIA = "pref:planoDia";    // {d, sig, meta, ids, alvos}: matérias sugeridas hoje; mantém a sugestão estável ao longo do dia
@@ -391,12 +410,12 @@ export function fatiaTempo(cen, mats, dia, virt) {
   return id => { const s = q(id) / Q; return (tm.get(id) + PREVIO * s) / (T + PREVIO) / s; };
 }
 /** Lista de matérias com nota e estado no dia. `virt`: Map de bases com respostas previstas (projeção). */
-function candidatas(cen, cfg, dia, virt, ultDe) {
+export function candidatas(cen, cfg, dia, virt, ultDe) {
   const fatia = fatiaTempo(cen, cfg.mats, dia, virt);
   return cfg.mats.filter(m => cen.has(m.id)).map(m => {
     const c = cen.get(m.id), alvo = cfg.minDe(m.id), base = virt && virt.get(m.id), { ctx, plano } = planejarMateria(c, alvo, { dia, base });
     const av = P.avaliarMateria(ctx, { valor: valorProva(c, ctx), fatia: fatia(m.id), ultima: ultDe(m.id), minutos: alvo });
-    return { id: m.id, nome: m.nome, score: av.score, av, itens: plano.itens.length };
+    return { id: m.id, nome: m.nome, score: av.score, av, itens: plano.itens.length, cabe: plano.seg / 60 };
   });
 }
 /** Motivos da matéria, do que mais pesou para o que menos pesou (só o que contribuiu de verdade). */
@@ -425,8 +444,9 @@ export function planoDoDia(cen, cfg, aux) {
   const cands = candidatas(cen, cfg, d, null, antes), porId = new Map(cands.map(c => [c.id, c]));
   const feito = id => porMat.get(id) || TEM;
   const g = doDia(cfg.guardado, d), alvos = (g && g.alvos) || {}, comecou = id => feito(id).n > 0;
-  const alvoDe = id => comecou(id) && alvos[id] ? alvos[id].a : cfg.minDe(id), cheioDe = id => comecou(id) && alvos[id] ? alvos[id].c : cfg.minDe(id);
-  const pede = id => estado(id) === "parcial" ? faltaDe(feito(id).min, cheioDe(id)) : cfg.minDe(id); // minutos que o bloco ainda pede hoje
+  let ext = (!over && g && g.ext) || {}; const minDia = id => cfg.minDe(id) + (ext[id] || 0); // bloco de hoje: o padrão da matéria mais o tempo alongado
+  const alvoDe = id => comecou(id) && alvos[id] ? alvos[id].a : minDia(id), cheioDe = id => comecou(id) && alvos[id] ? alvos[id].c : minDia(id);
+  const pede = id => estado(id) === "parcial" ? faltaDe(feito(id).min, cheioDe(id)) : minDia(id); // minutos que o bloco ainda pede hoje
   const estado = id => { const e = estadoBloco(feito(id).min, alvoDe(id)), c = porId.get(id); return e === "parcial" && !(c && c.itens) ? "concluido" : e; }; // parou porque nada mais pedia prática: concluído
   const livre = c => c.itens && estado(c.id) !== "concluido", ordem = (a, b) => b.score - a.score || a.nome.localeCompare(b.nome, "pt-BR");
   const sig = assinaturaDia(cen, cfg);
@@ -436,13 +456,18 @@ export function planoDoDia(cen, cfg, aux) {
   else {
     ids = g ? g.ids.filter(id => porId.has(id)) : [];
     const mudou = !g || g.sig !== sig;
+    if (mudou || cfg.meta !== g.meta) { ext = {}; if (metaCobreTudo(cands, cfg.minDe, cfg.meta)) for (const c of cands) if (c.itens && !comecou(c.id)) { const e = encurtar(c.cabe, cfg.minDe(c.id)); if (e < 0) ext[c.id] = e; } }
     if (mudou) ids = ids.filter(id => estado(id) !== "pendente"); // o que já começou fica; o resto é escolhido de novo
     if (mudou || cfg.meta > g.meta) {
       const pend = ids.filter(id => estado(id) === "parcial").concat(mudou ? [] : ids.filter(id => estado(id) === "pendente")), usado = pend.reduce((s, id) => s + pede(id), 0);
       const nov = metaOk ? [] : escolher(cands.filter(c => livre(c) && !ids.includes(c.id)), restante - usado);
       ids = ids.concat(nov.map(x => x.id));
     }
-    if (!g || mudou || cfg.meta !== g.meta) guardar = { d, sig, meta: cfg.meta, ids };
+    if (mudou || cfg.meta !== g.meta) {
+      const falta = ids.filter(id => livre(porId.get(id))), sobra = restante - falta.reduce((s, id) => s + pede(id), 0);
+      if (sobra >= 5) for (const [id, e] of Object.entries(alongar(falta.filter(id => estado(id) === "pendente").map(id => ({ id, minutos: minDia(id) })), sobra, id => porId.get(id).score, absorveDe(cen, d)))) ext[id] = (ext[id] || 0) + e;
+      guardar = { d, sig, meta: cfg.meta, ids, ext };
+    }
   }
   cands.forEach(c => { const u = antes(c.id); if (!nuncaDe(c.id) && u != null && d - u >= DIAS_RETORNO_MATERIA) retomar.add(c.id); });
   // o que falta, dentro do que resta da meta (ou além dela, se a pessoa escolheu)
@@ -468,7 +493,7 @@ export function planoDoDia(cen, cfg, aux) {
     ajustado: !!over && ajustado && !alem, pedido, alem: !!over && alem && !metaOk ? Math.max(0, pedido - restante) : 0, ids, guardar, cands };
 }
 /** Última prática de cada matéria: do que está gravado nos núcleos (não só da janela de 28 dias) e do log. */
-function historicoMaterias(cen, cfg) {
+export function historicoMaterias(cen, cfg) {
   const ult = new Map(), tem = new Set();
   for (const m of cfg.mats) {
     let u = null, algum = false; for (const n of cen.get(m.id).ctx0.nucleos) if (n.est) { algum = true; if (n.est.ultima != null && (u == null || n.est.ultima > u)) u = n.est.ultima; }
@@ -476,6 +501,13 @@ function historicoMaterias(cen, cfg) {
     if (u != null) ult.set(m.id, u); if (algum || r != null) tem.add(m.id);
   }
   return { ult, ultDe: id => ult.has(id) ? ult.get(id) : null, nuncaDe: id => !tem.has(id) && !ult.has(id), tem };
+}
+/** Matérias e minutos de um dia futuro: a mesma escolha de hoje, com o mesmo alongamento dos blocos. */
+export function escolherDia(cen, cfg, cands, d, virt, ult, nuncaDe) {
+  const cabe = new Map(cands.map(c => [c.id, c.cabe])), curto = metaCobreTudo(cands, cfg.minDe, cfg.metaDia || cfg.meta), minDe = id => cfg.minDe(id) + (curto ? encurtar(cabe.get(id), cfg.minDe(id)) : 0);
+  const L = escolherMaterias(cands.filter(c => c.itens), { orcamento: cfg.meta, dia: d, ult, nunca: nuncaDe, minDe }), sobra = cfg.meta - L.reduce((s, e) => s + e.minutos, 0);
+  if (sobra >= 5) { const ext = alongar(L, sobra, id => cands.find(c => c.id === id).score, absorveDe(cen, d, virt)); L.forEach(e => e.minutos += ext[e.id] || 0); }
+  return L;
 }
 /** Hoje (exato) e projeção dos próximos dias. A projeção supõe que cada dia previsto foi feito, com o resultado mais provável de cada conhecimento
     (lembra se a chance estimada é ≥ 50%), numa CÓPIA em memória: revisões voltam, limites semanais vencem e nada é gravado. */
@@ -502,7 +534,7 @@ export function projetar(cen, cfg) {
         const q = cfg.minDe(id), mn = Math.min(q, Math.floor(rest)); pedido += q;
         if (mn < 5) { ajustado = true; continue; } if (mn < q) ajustado = true; escolha.push({ id, minutos: mn }); rest -= mn;
       }
-    } else escolha = escolherMaterias(cands.filter(c => c.itens), { orcamento: cfg.meta, dia: d, ult, nunca: nuncaDe, minDe: cfg.minDe });
+    } else escolha = escolherDia(cen, cfg, cands, d, virt, ult, nuncaDe);
     const itens = escolha.map(e => montarItem(cen, cfg, porId.get(e.id), e, d, virt, ultDe, nuncaDe)); itens.forEach(x => simular(x, d));
     res.push({ dia: d, voluntario: false, personalizado: !!over, minutos: itens.reduce((s, x) => s + x.minutos, 0), itens, feitas: [], fora: [], restante: cfg.meta, ajustado: !!over && ajustado && !alem, pedido, alem: !!over && alem ? Math.max(0, pedido - cfg.meta) : 0 });
   }
