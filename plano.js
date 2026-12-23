@@ -297,7 +297,7 @@ export const PESOS_MATERIA = Object.freeze({ revisao: 0.3, prova: 0.3, volta: 0.
 export const REF_MATERIA = Object.freeze({ risco: 0.3, volta: 7, provaRef: 2.8e-4, fatiaLivre: 1.5, fragilMin: 8 });
 // 1.2.4: Matemática e Raciocínio Lógico entram com as questões da prova de 2025.
 // Questões por matéria na última prova (2025), confirmadas pela previsão do professor (MAPEAMENTO_VUNESP §1). Matéria fora da lista: peso neutro.
-export const QUESTOES_PROVA = Object.freeze({ lp: 16, info: 9, adm: 6, pp: 5, pc: 5, dc: 5, ncgj: 5, penal: 4, atu: 2.5, mat: 4, rl: 7 }); // Atualidades: 2 a 3 das 4 (o resto é Estatuto da PCD)
+export const QUESTOES_PROVA = Object.freeze({ lp: 16, info: 9, adm: 6, pp: 5, pc: 5, dc: 5, ncgj: 5, penal: 4, atu: 2.5, pcd: 1.5, mat: 4, rl: 7 }); // Atualidades e Estatuto da PCD dividem 4 questões: 2 a 3 + 1 a 2
 export const QUESTOES_PADRAO = 5;
 // Parte das questões que a memorização consegue decidir. Português: 147 das 306 questões do banco tratam de tópico gramatical identificável (≈ 0,5; o resto é interpretação e uso).
 // Matemática e Raciocínio Lógico: sem medida ainda; 0,3 é HIPÓTESE declarada (fórmulas, propriedades e reconhecimento; o cálculo é treinado fora do app). As demais: 1.
