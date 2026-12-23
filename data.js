@@ -23,7 +23,8 @@ const RX_POS = [
   /\(\s*[A-E]\s*\)\s*(?:e|ou|,)\s*\(\s*[A-E]\s*\)/,
   /\b(?:primeira|segunda|terceira|quarta|quinta|última)\s+(?:alternativa|opção)\b/i,
 ];
-export const citaPosicao = L => [L.enunciado, L.resposta, L.explicacao, L.pegadinha].concat(Array.isArray(L.opcoes) ? L.opcoes : []).some(t => typeof t === "string" && RX_POS.some(r => r.test(t)));
+const RX_TALVEZ = /alternativa|letra|iten|op[çc]|anteriores|\(\s*[A-E]/i; // toda RX_POS exige uma destas: descarta rápido a maioria dos textos
+export const citaPosicao = L => [L.enunciado, L.resposta, L.explicacao, L.pegadinha].concat(Array.isArray(L.opcoes) ? L.opcoes : []).some(t => typeof t === "string" && RX_TALVEZ.test(t) && RX_POS.some(r => r.test(t)));
 // Ordem FIXA das alternativas (letras/posições citadas). A ordem pretendida precisa ser garantida: o arquivo declara `posicao`
 // (1 a 5 = onde a resposta certa entra entre as 4 erradas, mantidas na ordem do arquivo). Sem isso a atividade é RECUSADA.
 const RX_LETRA = /(?:[Aa]lternativas?|[Ll]etras?|[Ii]tens?|[Oo]p[çc](?:ão|ões|ao|oes))\s+["“(]?([A-E])["”)]?(?![\p{L}])/gu;

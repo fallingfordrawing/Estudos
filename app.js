@@ -5,12 +5,12 @@ import * as X from "./data.js";
 import * as SS from "./sessao.js";
 import { criarQuiz, FS_OPCOES } from "./quiz.js";
 import { viewInicio, montarPlano } from "./inicio.js";
-import { viewPlano, ajustesHTML, bindAjustes, diaDeISO } from "./planoui.js";
+import { viewPlano, ajustesHTML, bindAjustes } from "./planoui.js";
 import * as EU from "./estatui.js";
 import * as MO from "./modulos.js";
 import { viewModulos, cronogramaHTML, importarCronograma } from "./modulosui.js";
 
-export const APP_VERSION = "1.2.7";
+export const APP_VERSION = "1.2.8";
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const fmt = s => esc(s).replace(/\*\*(.+?)\*\*/g, "<mark>$1</mark>").replace(/\n/g, "<br>");
@@ -29,7 +29,6 @@ const MODN = new Map();   // "matéria:módulo" -> nº de atividades da geraçã
 const EST = new Map();    // "matéria:módulo" -> registro da teoria (store estudos)
 let route = { v: "home" };
 let SESSION = null;
-let pendentes = new Map(); // respostas que ainda não conseguiram ser gravadas
 let respostasDesdeBackup = 0;
 let UPD = null; // service worker em espera
 let SW_INFO = null;
@@ -51,7 +50,6 @@ async function loadAll() {
   const G2 = new Set(g2.map(l => l.uid)); const keys = G2.size ? keys0.filter(u => !G2.has(u)) : keys0;
   MATS.clear(); mats.sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR")).forEach(m => MATS.set(m.id, derive(m)));
   PR.clear(); prog.forEach(r => PR.set(r.uid, [r.s, r.p, r.due, r.ok, r.err]));
-  for (const [u, v] of pendentes) PR.set(u, v);
   ACTIVE = new Map(); keys.forEach(u => { const m = u.slice(0, u.indexOf(":")); if (!ACTIVE.has(m)) ACTIVE.set(m, new Set()); ACTIVE.get(m).add(u); });
   // 1.2.4: o que cada módulo tem e se a teoria já foi registrada; na primeira vez, confere os módulos anteriores à regra (nada é inventado nem apagado)
   const modDe = l => { const M = MATS.get(l.materia), a = M && M._ass.get(l.assunto); return a ? a.modulo : null; };
@@ -85,42 +83,20 @@ function aggU(uids) {
   for (const u of uids) { n++; const s = PR.get(u); if (!s) continue; seen++; ok += s[3] || 0; er += s[4] || 0; if (s[0] === "d") dom++; else if (s[2] <= t) due++; }
   const tot = ok + er; return { n, seen, ok, er, due, dom, novas: n - seen, pct: tot ? Math.round(ok / tot * 100) : null, tot };
 }
-const agg = list => aggU(list.map(d => d.uid));
-
-/* ---- gravação de uma resposta ---- */
-function gravar(d, v) { PR.set(d.uid, v); pendentes.set(d.uid, v); respostasDesdeBackup++; return flushPend(); }
-let gravando = null;
-async function flushPend() {
-  if (gravando) { await gravando.catch(() => {}); if (!pendentes.size) return; }
-  const recs = [...pendentes].map(([u, val]) => { const i = u.indexOf(":"); return [val, X.fromArr(u.slice(0, i), u.slice(i + 1), val)]; });
-  gravando = DB.run(["progresso", "meta"], t => { recs.forEach(([, r]) => t.put("progresso", r)); t.put("meta", { k: "respostasDesdeBackup", v: respostasDesdeBackup }); });
-  try {
-    await gravando;
-    recs.forEach(([val, r]) => { if (pendentes.get(r.uid) === val) pendentes.delete(r.uid); });
-    aviso(null);
-  } catch (e) {
-    aviso(`<b>Não consegui gravar ${plural(pendentes.size, "resposta", "respostas")} neste aparelho.</b>${esc(e.message || e)}. Elas estão guardadas na memória e vou tentar de novo na próxima resposta. Não feche o app; se continuar, faça um backup em Gerenciamento.`);
-  } finally { gravando = null; }
-}
 function aviso(html) { const b = $("saveErr"); if (!b) return; if (!html) { b.hidden = true; return; } b.innerHTML = html; b.hidden = false; }
-document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden" && pendentes.size) flushPend(); });
 
 /* ================= sessão de estudo (lógica do template6) ================= */
 function makeSession(ctx) {
-  const st = { mode: null, Q: [], i: 0, hit: 0, done: false, missed: [], rest: [], streak: 0, best: 0, roundN: 0, retry: false, atmr: null };
+  const st = { Q: [], i: 0, hit: 0, done: false, missed: [], rest: [], streak: 0, best: 0, roundN: 0, retry: false, atmr: null };
   const sizeK = "pref:" + ctx.key + ":size", autoK = "pref:" + ctx.key + ":auto";
   let SIZE = PREF.has(sizeK) ? PREF.get(sizeK) : 15, AUTO = PREF.has(autoK) ? PREF.get(autoK) : true;
   const setP = (k, v) => { PREF.set(k, v); DB.setMeta(k, v).catch(() => {}); };
   const drawOpts = () => {
     $("opts").innerHTML = `<span>Rodada:</span>` + [10, 15, 25, 0].map(n => `<button class="${SIZE === n ? "on" : ""}" data-n="${n}">${n || "Tudo"}</button>`).join("") + `<span style="margin-left:8px">Acertou:</span><button class="${AUTO ? "on" : ""}" id="oAuto">${AUTO ? "avança sozinho" : "espera o toque"}</button>`;
-    $("opts").querySelectorAll("[data-n]").forEach(b => b.onclick = () => { SIZE = +b.dataset.n; setP(sizeK, SIZE); drawOpts(); if (st.mode) start(st.mode); });
+    $("opts").querySelectorAll("[data-n]").forEach(b => b.onclick = () => { SIZE = +b.dataset.n; setP(sizeK, SIZE); drawOpts(); start(); });
     $("oAuto").onclick = () => { AUTO = !AUTO; setP(autoK, AUTO); drawOpts(); };
   };
-  const start = m => {
-    st.mode = m; st.retry = false;
-    ["mRev", "mNew", "mFree"].forEach(b => $(b) && $(b).classList.toggle("on", { rev: "mRev", new: "mNew", free: "mFree" }[m] === b));
-    st.roundN = 1; begin(ctx.list(m));
-  };
+  const start = () => { st.retry = false; st.roundN = 1; begin(ctx.list()); };
   const begin = L => { clearTimeout(st.atmr); const n = SIZE && L.length > SIZE ? SIZE : L.length; st.Q = L.slice(0, n); st.rest = L.slice(n); st.i = 0; st.hit = 0; st.missed = []; st.streak = 0; show(); };
   const parts = x => String(x).split(" | ");
   const clozeHTML = (d, fill, cls) => { const seg = d.s.split("___"); const f = fill ? parts(fill) : []; return seg.map((t, n) => esc(t).replace(/\n/g, "<br>") + (n < seg.length - 1 ? `<span class="blank ${cls || ""}">${f[n] !== undefined ? esc(f[n]) : "&nbsp;".repeat(12)}</span>` : "")).join(""); };
@@ -139,43 +115,39 @@ function makeSession(ctx) {
     clearTimeout(st.atmr); st.done = false; $("fb").hidden = true; $("bn").hidden = true; $("bank").hidden = true;
     $("meter").style.width = (st.Q.length ? st.i / st.Q.length * 100 : 0) + "%"; $("score").innerHTML = st.Q.length ? scoreTxt() : "";
     if (!st.Q.length) { $("tTema").textContent = ""; $("tKind").textContent = ""; $("count").textContent = "";
-      const msg = st.mode === "rev" ? "Nenhuma revisão vence hoje neste filtro. Faça as lacunas novas ou um treino livre." : st.mode === "new" ? "Você já viu todas as lacunas deste filtro. Agora é seguir a revisão de cada dia." : "Nenhuma lacuna neste filtro.";
-      $("body").innerHTML = `<p class="q">${msg}</p>`; return; }
+      $("body").innerHTML = `<p class="q">Nenhuma lacuna neste filtro.</p>`; return; }
     if (st.i >= st.Q.length) { end(); return; }
     const d = st.Q[st.i]; label(d);
     $("count").textContent = (st.retry ? "Repescagem · " : "") + `Lacuna ${st.i + 1} de ${st.Q.length}` + (st.rest.length ? ` · rodada ${st.roundN}` : "");
-    const lvl = "Treino livre: não muda a agenda.";
     const two = d.s.split("___").length > 2;
-    $("body").innerHTML = `${artLabel(d)}${pic(d)}<p class="q">${clozeHTML(d)}</p><p class="hintline">${two ? "Escolha o par que completa as duas lacunas, na ordem." : "Escolha a opção que completa a frase."} ${lvl}</p>`;
+    $("body").innerHTML = `${artLabel(d)}${pic(d)}<p class="q">${clozeHTML(d)}</p><p class="hintline">${two ? "Escolha o par que completa as duas lacunas, na ordem." : "Escolha a opção que completa a frase."} Treino livre: não muda a agenda.</p>`;
     const opts = S.shuffle([d.a].concat(d.o)); $("bank").innerHTML = opts.map((o, n) => `<button data-o="${esc(o)}"><b>${n + 1}.</b> ${optHTML(o)}</button>`).join(""); $("bank").hidden = false;
     $("bank").querySelectorAll("button").forEach(b => b.onclick = () => pick(b.dataset.o)); st.t0 = Date.now();
   };
   const pick = o => {
-    if (st.done || st.i >= st.Q.length) return; st.done = true; const d = st.Q[st.i], good = o === d.a; const s = PR.get(d.uid);
-    const r = { agenda: "Treino livre: sua agenda não muda." };
+    if (st.done || st.i >= st.Q.length) return; st.done = true; const d = st.Q[st.i], good = o === d.a;
     if (good) { st.hit++; st.streak++; st.best = Math.max(st.best, st.streak); } else { st.streak = 0; st.missed.push(d); }
     registrarLivre(d, good, Date.now() - (st.t0 || Date.now()));
     $("bank").querySelectorAll("button").forEach(b => { b.disabled = true; if (b.dataset.o === d.a) b.classList.add("right"); else if (b.dataset.o === o) b.classList.add("wrong"); });
     $("body").innerHTML = `${artLabel(d)}${pic(d)}<p class="q">${clozeHTML(d, d.a, "good")}</p>` + (good ? "" : `<p class="hintline">Você marcou: <b>${parts(o).map(esc).join(" / ")}</b></p>`);
     $("v").textContent = good ? (st.streak >= 5 && st.streak % 5 === 0 ? `Acertou. ${st.streak} seguidas!` : "Acertou.") : "Errou."; $("v").className = "verdict " + (good ? "good" : "bad"); $("why").innerHTML = fmt(d.w);
-    $("sched").innerHTML = esc(r.agenda) + (good && AUTO ? `<div class="auto" id="auto"><i></i></div>` : "");
+    $("sched").innerHTML = "Treino livre: sua agenda não muda." + (good && AUTO ? `<div class="auto" id="auto"><i></i></div>` : "");
     $("fb").hidden = false; $("bn").hidden = false; $("score").innerHTML = scoreTxt(); $("bn").focus({ preventScroll: true }); ctx.refresh();
     if (good && AUTO) { requestAnimationFrame(() => requestAnimationFrame(() => { const a = $("auto"); if (a) a.classList.add("run"); })); st.atmr = setTimeout(() => { if (st.done && st.Q[st.i] === d) next(); }, 1700); }
   };
   const next = () => { clearTimeout(st.atmr); st.i++; show(); };
   const end = () => {
-    const pct = Math.round(st.hit / st.Q.length * 100);
     const rows = ctx.missedRows(st.missed);
     $("tTema").textContent = st.retry ? "Fim da repescagem" : "Fim da rodada"; $("tKind").textContent = ""; $("count").textContent = `${st.Q.length} de ${st.Q.length}`; $("meter").style.width = "100%"; $("bank").hidden = true;
     const btns = []; if (st.missed.length) btns.push(`<button id="eRetry">Refazer as ${st.missed.length} que errei</button>`);
     if (st.rest.length) btns.push(`<button class="main" id="eNext">Próxima rodada (faltam ${st.rest.length})</button>`);
     $("body").innerHTML = `<div class="sum"><p class="big">${st.hit}/${st.Q.length}</p><p class="q">${st.hit} de ${st.Q.length} certas${st.best >= 3 ? ` · melhor sequência: ${st.best}` : ""}.</p>${rows ? `<p class="why" style="margin-top:14px">${st.retry ? "Ainda errou (já estão marcadas para amanhã):" : "Onde você errou (já agendado para amanhã):"}</p>${rows}` : `<p class="why" style="margin-top:14px">Nenhum erro nesta rodada.</p>`}${btns.length ? `<div class="endb">${btns.join("")}</div>` : ""}</div>`;
     if ($("eRetry")) $("eRetry").onclick = () => { const L = S.shuffle(st.missed.slice()); const keep = st.rest; st.retry = true; clearTimeout(st.atmr); st.Q = L; st.rest = keep; st.i = 0; st.hit = 0; st.missed = []; st.streak = 0; show(); };
-    if ($("eNext")) $("eNext").onclick = () => { st.retry = false; st.roundN++; const t = S.today(); const L = st.mode === "rev" ? st.rest.filter(d => { const s = PR.get(d.uid); return s && s[0] === "c" && s[2] <= t; }) : st.mode === "new" ? st.rest.filter(d => !PR.get(d.uid)) : st.rest; st.best = 0; begin(L); $("count").scrollIntoView({ behavior: "smooth", block: "start" }); };
+    if ($("eNext")) $("eNext").onclick = () => { st.retry = false; st.roundN++; st.best = 0; begin(st.rest); $("count").scrollIntoView({ behavior: "smooth", block: "start" }); };
   };
   $("bn").onclick = next;
   drawOpts();
-  return { start, st, key: e => { if (!$("bank") || $("bank").hidden || st.done) return false; const b = $("bank").querySelectorAll("button")[+e - 1]; if (b) b.click(); return true; }, cancelAuto: () => clearTimeout(st.atmr), active: () => st.mode && st.Q.length && st.i < st.Q.length };
+  return { start, st, key: e => { if (!$("bank") || $("bank").hidden || st.done) return false; const b = $("bank").querySelectorAll("button")[+e - 1]; if (b) b.click(); return true; }, cancelAuto: () => clearTimeout(st.atmr), active: () => st.Q.length && st.i < st.Q.length };
 }
 document.addEventListener("pointerdown", e => { if (SESSION && SESSION.st.atmr && !e.target.closest("#bn")) clearTimeout(SESSION.st.atmr); }, true);
 document.addEventListener("keydown", e => { if (e.ctrlKey || e.metaKey || e.altKey || !SESSION) return; if (/^[1-4]$/.test(e.key)) SESSION.key(e.key); else if (e.key === "Enter" && $("bn") && !$("bn").hidden) { e.preventDefault(); $("bn").click(); } });
@@ -196,70 +168,56 @@ const STUDY_HTML = `
 <p class="foot">Treino livre do sistema anterior: as atividades antigas ficam pausadas. O que você faz aqui não altera memória, agenda nem progresso; as respostas só entram no registro de estudo.</p>`;
 const STATS_HTML = `<p class="next">Treino livre: o que você fizer aqui não altera sua memória, sua agenda nem seu progresso.</p>`;
 const MODES_HTML = `<div class="modes" style="grid-template-columns:1fr"><button id="mFree" class="on">Treino livre<small>todas, embaralhadas</small></button></div>`;
-function fillStats() {}
-const statLine = a => `<span><b>${a.n}</b> ${a.n === 1 ? "atividade" : "atividades"}</span>`;
-const bar = a => "";
+const statLine = n => `<span><b>${n}</b> ${n === 1 ? "atividade" : "atividades"}</span>`;
+
+/** Onde a pessoa errou na rodada, por grupo (módulo ou matéria) e assunto, do maior para o menor. */
+const errosHTML = (missed, grupo, nome) => {
+  const G = {}; missed.forEach(d => { const g = G[grupo(d)] = G[grupo(d)] || { n: 0, t: {}, ass: MATS.get(d.m)._ass }; g.n++; g.t[d.t] = (g.t[d.t] || 0) + 1; }); const desc = f => (a, b) => f(b[1]) - f(a[1]);
+  return Object.entries(G).sort(desc(v => v.n)).map(([g, v]) => `<h3>${esc(nome(g))}: ${v.n} ${v.n > 1 ? "erros" : "erro"}</h3><ul>` + Object.entries(v.t).sort(desc(n => n)).map(([t, n]) => `<li>${esc((v.ass.get(t) || {}).nome)}: ${n}</li>`).join("") + `</ul>`).join("");
+};
+const recomecar = sess => { sess.start(); $("count").scrollIntoView({ behavior: "smooth", block: "start" }); };
 
 /* ================= tela de uma matéria ================= */
 async function viewMateria(m) {
   const M = MATS.get(m); if (!M) return go({ v: "home" });
   const D = await cardsOf(m);
   const F = { kind: "all", mod: "all", tema: "all", art: "all", part: "all" };
-  const SEQ = !!M.ordemSequencial;
-  const agg = list => Object.assign(aggU(list.map(d => d.uid)), { er: 0, ok: 0, tot: 0, pct: null, due: 0 }); // treino livre: sem estatística de erros
   setTop(M.nome, true);
-  $("view").innerHTML = `<div class="banner err" id="saveErr" hidden></div><div class="panel">${STATS_HTML}${MODES_HTML}</div><div class="panel"><div class="ph"><h2>Módulos</h2><span class="worst" id="worst" hidden></span></div><div class="mods" id="mods"></div></div>` + STUDY_HTML;
+  $("view").innerHTML = `<div class="banner err" id="saveErr" hidden></div><div class="panel">${STATS_HTML}${MODES_HTML}</div><div class="panel"><div class="ph"><h2>Módulos</h2></div><div class="mods" id="mods"></div></div>` + STUDY_HTML;
   const byKind = d => F.kind === "all" || d.k === F.kind;
   const inF = d => byKind(d) && (F.mod === "all" || modOf(d) === F.mod) && (F.tema === "all" || d.t === F.tema) && (F.art === "all" || d.ar === F.art) && (F.part === "all" || d.pk === F.part);
-  const dueList = () => { const t = S.today(); return D.filter(d => { if (!inF(d)) return false; const s = PR.get(d.uid); return s && s[0] === "c" && s[2] <= t; }); };
-  const newList = () => D.filter(d => inF(d) && !PR.get(d.uid));
   const kinds = [["all", "Todos", null]].concat((M.tipos || []).map(t => [t.id, t.nome, t.cor || "var(--ink)"]));
-  const drawKinds = () => { $("kinds").innerHTML = kinds.map(k => `<button class="${k[0] === F.kind ? "on" : ""}" data-k="${esc(k[0])}">${k[2] ? `<span class="dot" style="background:${esc(k[2])}"></span>` : ""}${esc(k[1])}</button>`).join(""); $("kinds").querySelectorAll("button").forEach(b => b.onclick = () => { F.kind = b.dataset.k; drawKinds(); refresh(); if (sess.st.mode) sess.start(sess.st.mode); }); };
+  const drawKinds = () => { $("kinds").innerHTML = kinds.map(k => `<button class="${k[0] === F.kind ? "on" : ""}" data-k="${esc(k[0])}">${k[2] ? `<span class="dot" style="background:${esc(k[2])}"></span>` : ""}${esc(k[1])}</button>`).join(""); $("kinds").querySelectorAll("button").forEach(b => b.onclick = () => { F.kind = b.dataset.k; drawKinds(); refresh(); sess.start(); }); };
   const partsHTML = ai => { const L = D.filter(d => d.ar === ai && byKind(d)); const ks = []; L.forEach(d => { if (!ks.includes(d.pk)) ks.push(d.pk); }); if (ks.length < 2) return "";
     const A = M._arts.get(ai);
-    return `<div class="parts"><p>Partes do ${esc(A.rotulo)}</p><button class="pt all ${F.part === "all" ? "on" : ""}" data-p="all">Artigo inteiro<small>${L.length} lacunas</small></button>` + ks.map(k => { const c = agg(L.filter(d => d.pk === k)); return `<button class="pt ${F.part === k ? "on" : ""}" data-p="${esc(k)}">${esc(k)}<small>${c.n}${c.due ? ` · ${c.due} hoje` : ""}</small></button>`; }).join("") + `</div>`; };
-  const auto = () => sess.start("free");
-  const drawMods = () => {
-    const all = agg(D.filter(byKind));
-    let h = `<button class="mod ${F.mod === "all" ? "on" : ""}" data-m="all"><span class="mn">Todos os módulos</span><span class="ms">${statLine(all)}</span>${bar(all)}</button>`;
-    let worst = null;
+    return `<div class="parts"><p>Partes do ${esc(A.rotulo)}</p><button class="pt all ${F.part === "all" ? "on" : ""}" data-p="all">Artigo inteiro<small>${L.length} lacunas</small></button>` + ks.map(k => `<button class="pt ${F.part === k ? "on" : ""}" data-p="${esc(k)}">${esc(k)}<small>${L.filter(d => d.pk === k).length}</small></button>`).join("") + `</div>`; };
+  const refresh = () => {
+    let h = `<button class="mod ${F.mod === "all" ? "on" : ""}" data-m="all"><span class="mn">Todos os módulos</span><span class="ms">${statLine(D.filter(byKind).length)}</span></button>`;
     (M.modulos || []).forEach(Mo => {
-      const L = D.filter(d => modOf(d) === Mo.id && byKind(d)); if (!L.length) return; const a = agg(L);
-      if (a.tot >= 5 && (!worst || a.er / a.tot > worst.r)) worst = { m: Mo.id, r: a.er / a.tot };
-      h += `<button class="mod ${Mo.id === F.mod ? "on" : ""}" data-m="${esc(Mo.id)}"><span class="mn">${esc(modName(M, Mo.id))}</span><span class="md">${esc(Mo.descricao || "")}</span><span class="ms">${statLine(a)}</span>${bar(a)}</button>`;
+      const L = D.filter(d => modOf(d) === Mo.id && byKind(d)); if (!L.length) return;
+      h += `<button class="mod ${Mo.id === F.mod ? "on" : ""}" data-m="${esc(Mo.id)}"><span class="mn">${esc(modName(M, Mo.id))}</span><span class="md">${esc(Mo.descricao || "")}</span><span class="ms">${statLine(L.length)}</span></button>`;
       if (Mo.id === F.mod) {
         const ts = M._assOrd.filter(T => T.modulo === Mo.id);
-        h += `<div class="temas"><p>Matérias do ${esc("Módulo " + Mo.id)}</p><button class="tm ${F.tema === "all" ? "on" : ""}" data-t="all"><span>Todas as matérias do módulo</span><small>${a.n} lacunas</small></button>` +
-          ts.map(T => { const b = agg(D.filter(d => d.t === T.id && byKind(d))); if (!b.n) return ""; let x = `<button class="tm ${T.id === F.tema ? "on" : ""}" data-t="${esc(T.id)}"><span>${esc(T.nome)}</span><small>${b.n} ${b.n === 1 ? "lacuna" : "lacunas"}${b.pct === null ? "" : ` · ${b.pct}%`}</small></button>`;
+        h += `<div class="temas"><p>Matérias do ${esc("Módulo " + Mo.id)}</p><button class="tm ${F.tema === "all" ? "on" : ""}" data-t="all"><span>Todas as matérias do módulo</span><small>${L.length} lacunas</small></button>` +
+          ts.map(T => { const n = D.filter(d => d.t === T.id && byKind(d)).length; if (!n) return ""; let x = `<button class="tm ${T.id === F.tema ? "on" : ""}" data-t="${esc(T.id)}"><span>${esc(T.nome)}</span><small>${n} ${n === 1 ? "lacuna" : "lacunas"}</small></button>`;
             const artsOf = M._artOrd.filter(A => A.assunto === T.id);
             if (M._hasArt && T.id === F.tema && artsOf.length === 1) x += partsHTML(artsOf[0].id);
             if (M._hasArt && T.id === F.tema && artsOf.length > 1) {
-              x += `<div class="arts"><button class="ar ${F.art === "all" ? "on" : ""}" data-a="all"><span>Todos os artigos desta matéria</span><small>${b.n}</small></button>` + artsOf.map(A => { const c = agg(D.filter(d => d.ar === A.id && byKind(d))); if (!c.n) return ""; return `<button class="ar ${A.id === F.art ? "on" : ""}" data-a="${esc(A.id)}"><span><b>${esc(A.rotulo)}</b>${esc(A.titulo || "")}</span><small>${c.n}${c.due ? ` · ${c.due} hoje` : ""}</small></button>` + (A.id === F.art ? partsHTML(A.id) : ""); }).join("") + `</div>`;
+              x += `<div class="arts"><button class="ar ${F.art === "all" ? "on" : ""}" data-a="all"><span>Todos os artigos desta matéria</span><small>${n}</small></button>` + artsOf.map(A => { const nA = D.filter(d => d.ar === A.id && byKind(d)).length; if (!nA) return ""; return `<button class="ar ${A.id === F.art ? "on" : ""}" data-a="${esc(A.id)}"><span><b>${esc(A.rotulo)}</b>${esc(A.titulo || "")}</span><small>${nA}</small></button>` + (A.id === F.art ? partsHTML(A.id) : ""); }).join("") + `</div>`;
             }
             return x; }).join("") + `</div>`;
       }
     });
     $("mods").innerHTML = h;
-    $("worst").hidden = true;
     const jump = () => $("count").scrollIntoView({ behavior: "smooth", block: "start" });
-    $("mods").querySelectorAll(".pt").forEach(b => b.onclick = () => { F.part = b.dataset.p; refresh(); auto(); jump(); });
-    $("mods").querySelectorAll(".mod").forEach(b => b.onclick = () => { F.mod = b.dataset.m; F.tema = "all"; F.art = "all"; F.part = "all"; refresh(); auto(); });
-    $("mods").querySelectorAll(".ar").forEach(b => b.onclick = () => { F.art = b.dataset.a; F.part = "all"; refresh(); auto(); jump(); });
-    $("mods").querySelectorAll(".tm").forEach(b => b.onclick = () => { F.tema = b.dataset.t; F.art = "all"; F.part = "all"; refresh(); auto(); jump(); });
+    $("mods").querySelectorAll(".pt").forEach(b => b.onclick = () => { F.part = b.dataset.p; refresh(); sess.start(); jump(); });
+    $("mods").querySelectorAll(".mod").forEach(b => b.onclick = () => { F.mod = b.dataset.m; F.tema = "all"; F.art = "all"; F.part = "all"; refresh(); sess.start(); });
+    $("mods").querySelectorAll(".ar").forEach(b => b.onclick = () => { F.art = b.dataset.a; F.part = "all"; refresh(); sess.start(); jump(); });
+    $("mods").querySelectorAll(".tm").forEach(b => b.onclick = () => { F.tema = b.dataset.t; F.art = "all"; F.part = "all"; refresh(); sess.start(); jump(); });
   };
-  const refresh = () => {
-    const where = F.mod === "all" ? "" : (F.tema === "all" ? ` (${modName(M, F.mod)})` : (F.art === "all" ? ` (${(M._ass.get(F.tema) || {}).nome})` : ` (${M._arts.get(F.art).rotulo} · ${M._arts.get(F.art).titulo || ""})`)) + (F.part === "all" ? "" : ` · ${F.part}`);
-    fillStats(D.filter(inF), where); drawMods();
-  };
-  const missedRows = missed => { const byM = {}; missed.forEach(d => { const mo = modOf(d); (byM[mo] = byM[mo] || { n: 0, t: {} }).n++; byM[mo].t[d.t] = (byM[mo].t[d.t] || 0) + 1; });
-    return Object.entries(byM).sort((a, b) => b[1].n - a[1].n).map(([mo, v]) => `<h3>${esc(modName(M, mo))}: ${v.n} ${v.n > 1 ? "erros" : "erro"}</h3><ul>` + Object.entries(v.t).sort((a, b) => b[1] - a[1]).map(([t, n]) => `<li>${esc((M._ass.get(t) || {}).nome)}: ${n}</li>`).join("") + `</ul>`).join(""); };
-  const sess = SESSION = makeSession({
-    key: m, multi: false, refresh, missedRows,
-    list: md => S.shuffle(D.filter(inF)),
-  });
-  const goM = md => { sess.start(md); $("count").scrollIntoView({ behavior: "smooth", block: "start" }); };
-  $("mFree").onclick = () => goM("free");
-  drawKinds(); refresh(); sess.start("free");
+  const sess = SESSION = makeSession({ key: m, multi: false, refresh, missedRows: L => errosHTML(L, modOf, mo => modName(M, mo)), list: () => S.shuffle(D.filter(inF)) });
+  $("mFree").onclick = () => recomecar(sess);
+  drawKinds(); refresh(); sess.start();
 }
 
 /* ================= revisão de várias matérias ================= */
@@ -269,21 +227,9 @@ async function viewMulti(ids, modo) {
   setTop(ids.length === MATS.size ? "Revisão geral" : `Revisão de ${plural(ids.length, "matéria", "matérias")}`, true);
   $("view").innerHTML = `<div class="banner err" id="saveErr" hidden></div><div class="panel">${STATS_HTML}${MODES_HTML}<p class="next">Matérias: ${ids.map(m => esc(MATS.get(m).nome)).join(" · ")}.</p></div>` + STUDY_HTML;
   $("kinds").hidden = true;
-  const t0 = () => S.today();
-  // cada matéria mantém o próprio critério de ordem (sequencial ou embaralhada); as matérias se alternam
-  const perMat = (md) => ids.map(m => {
-    const D = all.filter(d => d.m === m); const SEQ = !!MATS.get(m).ordemSequencial; const t = t0();
-    if (md === "rev") { const L = D.filter(d => { const s = PR.get(d.uid); return s && s[0] === "c" && s[2] <= t; }); return SEQ ? L : S.shuffle(L); }
-    const L = D.filter(d => !PR.get(d.uid)); return SEQ ? L : S.interleave(L);
-  });
-  const rr = lists => { const out = []; let any = true; const ls = lists.map(l => l.slice()); while (any) { any = false; for (const l of ls) if (l.length) { out.push(l.shift()); any = true; } } return out; };
-  const refresh = () => fillStats(all, "");
-  const missedRows = missed => { const byM = {}; missed.forEach(d => { (byM[d.m] = byM[d.m] || { n: 0, t: {} }).n++; byM[d.m].t[d.t] = (byM[d.m].t[d.t] || 0) + 1; });
-    return Object.entries(byM).sort((a, b) => b[1].n - a[1].n).map(([m, v]) => `<h3>${esc(MATS.get(m).nome)}: ${v.n} ${v.n > 1 ? "erros" : "erro"}</h3><ul>` + Object.entries(v.t).sort((a, b) => b[1] - a[1]).map(([t, n]) => `<li>${esc((MATS.get(m)._ass.get(t) || {}).nome)}: ${n}</li>`).join("") + `</ul>`).join(""); };
-  const sess = SESSION = makeSession({ key: "multi", multi: true, refresh, missedRows, list: md => md === "free" ? S.shuffle(all.slice()) : rr(perMat(md)) });
-  const goM = md => { sess.start(md); $("count").scrollIntoView({ behavior: "smooth", block: "start" }); };
-  $("mFree").onclick = () => goM("free");
-  refresh(); sess.start("free");
+  const sess = SESSION = makeSession({ key: "multi", multi: true, refresh: () => {}, missedRows: L => errosHTML(L, d => d.m, m => MATS.get(m).nome), list: () => S.shuffle(all.slice()) });
+  $("mFree").onclick = () => recomecar(sess);
+  sess.start();
 }
 
 /* ================= início ================= */
@@ -400,14 +346,16 @@ async function armazInfo(pedido) {
   <tr><td>Espaço usado</td><td>${est ? `${mb(est.usage || 0)} de ${mb(est.quota || 0)} disponíveis` : "Não informado"}</td></tr>
   <tr><td>Último backup completo</td><td>${PREF.get("ultimoBackupCompleto") ? dataBR(PREF.get("ultimoBackupCompleto")) : "nunca"}</td></tr></table>`;
 }
+/** Lê os arquivos escolhidos com `planejar`; o que não servir vira aviso em `h`. */
+async function planejarArquivos(fs, planejar) {
+  const planos = []; let h = "";
+  for (const f of fs) try { if (f.erro) throw new Error(f.erro); planos.push(await planejar(f.obj, f.nome)); } catch (e) { h += `<div class="banner err"><b>${esc(f.nome)}</b>${esc(e.message).replace(/\n/g, "<br>")}</div>`; }
+  return { planos, h };
+}
+const contagemHTML = c => `<tr><td>Arquivadas</td><td class="n">${c.arquivadas}</td></tr><tr><td>Progresso</td><td class="n">${c.progresso}</td></tr><tr><td>Órfãos</td><td class="n">${c.orfaos}</td></tr></table>`;
 async function planLacunas(fs) {
   const out = $("lacOut"); out.innerHTML = "<p>Lendo…</p>";
-  const planos = [];
-  let h = "";
-  for (const f of fs) {
-    if (f.erro) { h += `<div class="banner err"><b>${esc(f.nome)}</b>${esc(f.erro)}</div>`; continue; }
-    try { const p = await X.planejarLacunas(f.obj, f.nome); planos.push(p); } catch (e) { h += `<div class="banner err"><b>${esc(f.nome)}</b>${esc(e.message).replace(/\n/g, "<br>")}</div>`; }
-  }
+  let { planos, h } = await planejarArquivos(fs, X.planejarLacunas);
   planos.forEach((p, pi) => {
     h += `<h3>${esc(p.arquivo)}</h3>`;
     for (const P of Object.values(p.porMateria)) {
@@ -437,11 +385,7 @@ async function planLacunas(fs) {
   });
 }
 async function planInc(fs) {
-  const out = $("incOut"); out.innerHTML = "<p>Lendo…</p>"; const planos = []; let h = "";
-  for (const f of fs) {
-    if (f.erro) { h += `<div class="banner err"><b>${esc(f.nome)}</b>${esc(f.erro)}</div>`; continue; }
-    try { planos.push(await X.planejarIncidencia(f.obj, f.nome)); } catch (e) { h += `<div class="banner err"><b>${esc(f.nome)}</b>${esc(e.message)}</div>`; }
-  }
+  const out = $("incOut"); out.innerHTML = "<p>Lendo…</p>"; let { planos, h } = await planejarArquivos(fs, X.planejarIncidencia);
   for (const p of planos) {
     h += `<h3>${esc(p.arquivo)}</h3><table class="rep"><tr><th colspan="2">Resumo</th></tr><tr><td>Módulos a preencher</td><td class="n">${Object.values(p.porMateria).reduce((a, P) => a + P.novos.length, 0)}</td></tr><tr><td>Módulos a atualizar</td><td class="n">${Object.values(p.porMateria).reduce((a, P) => a + P.atualizados.length, 0)}</td></tr><tr><td>Já iguais</td><td class="n">${Object.values(p.porMateria).reduce((a, P) => a + P.iguais, 0)}</td></tr></table>`;
     if (p.semMateria.length) h += `<p class="hint">Matérias ainda não importadas (importe os bancos antes): ${esc(p.semMateria.join(", "))}.</p>`;
@@ -458,11 +402,7 @@ async function planInc(fs) {
 }
 async function planHist(fs) {
   const out = $("histOut"); out.innerHTML = "<p>Lendo…</p>";
-  const planos = []; let h = "";
-  for (const f of fs) {
-    if (f.erro) { h += `<div class="banner err"><b>${esc(f.nome)}</b>${esc(f.erro)}</div>`; continue; }
-    try { planos.push(await X.planejarHistorico(f.obj, f.nome)); } catch (e) { h += `<div class="banner err"><b>${esc(f.nome)}</b>${esc(e.message)}</div>`; }
-  }
+  let { planos, h } = await planejarArquivos(fs, X.planejarHistorico);
   planos.forEach((p, pi) => p.grupos.forEach((g, gi) => {
     h += `<table class="rep"><tr><th colspan="2">${esc(p.arquivo)} → ${esc(g.nome || "?")}${g.exportado ? ` · exportado em ${esc(dataBR(g.exportado))}` : ""}</th></tr>
     ${g.semMateria ? `<tr><td colspan="2" class="er">Matéria não encontrada neste aparelho (importe o banco dessa matéria). Os registros ficam guardados como órfãos e são reaproveitados quando o banco for importado.</td></tr>` : ""}
@@ -489,7 +429,7 @@ async function planBackup(f) {
   const c = p.contagem;
   const novos = p.versaoFormato === 2 ? null : await X.dadosNovosNoAparelho();
   const avisoV1 = novos && novos.total ? `<div class="banner err"><b>Este backup é do formato antigo e não tem os dados do sistema novo.</b>Restaurar apaga o que o sistema novo guardou neste aparelho (memória, respostas, datas de estudo, marcadas, sinalizações e preferências novas). Um ponto de recuperação é criado antes.<p><label><input type="checkbox" id="bkV1ok"> Entendi e quero substituir também os dados do sistema novo</label></p></div>` : "";
-  out.innerHTML = `<table class="rep"><tr><th colspan="2">${esc(f.nome)} · criado em ${esc(dataBR(p.criadoEm))} (app ${esc(p.appVersao || "?")})</th></tr><tr><td>Matérias</td><td class="n">${c.materias}</td></tr><tr><td>Lacunas</td><td class="n">${c.lacunas}</td></tr><tr><td>Arquivadas</td><td class="n">${c.arquivadas}</td></tr><tr><td>Progresso</td><td class="n">${c.progresso}</td></tr><tr><td>Órfãos</td><td class="n">${c.orfaos}</td></tr></table>` +
+  out.innerHTML = `<table class="rep"><tr><th colspan="2">${esc(f.nome)} · criado em ${esc(dataBR(p.criadoEm))} (app ${esc(p.appVersao || "?")})</th></tr><tr><td>Matérias</td><td class="n">${c.materias}</td></tr><tr><td>Lacunas</td><td class="n">${c.lacunas}</td></tr>${contagemHTML(c)}` +
     (p.erros.length ? `<div class="banner err"><b>O backup tem ${p.erros.length} registros inválidos. A restauração foi bloqueada.</b></div>` + listaCurta(p.erros, x => `<p>${esc(x)}</p>`) : `${avisoV1}<p>Restaurar substitui todo o conteúdo atual. Se quiser só juntar o progresso, use “Importar históricos” com este mesmo arquivo.</p><div class="hrow"><button class="dang" id="bkGoR">Restaurar este backup</button><button id="bkNoR">Cancelar</button></div>`);
   if ($("bkNoR")) $("bkNoR").onclick = () => out.innerHTML = "";
   if ($("bkGoR")) $("bkGoR").onclick = e => ocupado(e.target, async () => { try { if ($("bkV1ok") && !$("bkV1ok").checked) throw new Error("Marque a confirmação acima para substituir os dados do sistema novo."); await X.restaurarBackup(p, { substituirNovos: !!($("bkV1ok") && $("bkV1ok").checked) }); await loadAll(); out.innerHTML = `<p class="ok">Backup restaurado.</p>`; } catch (e) { erro(out, e); } });
@@ -522,7 +462,7 @@ async function recInfo() {
 }
 async function integ() {
   const el = $("intOut"); const r = await X.verificarIntegridade(); const c = r.contagem;
-  el.innerHTML = `<table class="rep"><tr><td>Matérias</td><td class="n">${c.materias}</td></tr><tr><td>Lacunas ativas</td><td class="n">${c.lacunas}</td></tr><tr><td>Arquivadas</td><td class="n">${c.arquivadas}</td></tr><tr><td>Progresso</td><td class="n">${c.progresso}</td></tr><tr><td>Órfãos</td><td class="n">${c.orfaos}</td></tr></table>` +
+  el.innerHTML = `<table class="rep"><tr><td>Matérias</td><td class="n">${c.materias}</td></tr><tr><td>Lacunas ativas</td><td class="n">${c.lacunas}</td></tr>${contagemHTML(c)}` +
     (r.problemas.length ? `<p class="er">${plural(r.problemas.length, "problema encontrado", "problemas encontrados")}:</p>` + listaCurta(r.problemas, x => `<p>${esc(x.txt)}</p>`) + (r.semLacuna.length ? `<div class="hrow"><button id="btOrfz">Guardar os ${r.semLacuna.length} progressos sem lacuna como órfãos</button></div>` : "") : `<p class="ok">Nenhum problema encontrado.</p>`);
   if ($("btOrfz")) $("btOrfz").onclick = e => ocupado(e.target, async () => { await X.orfanizarSemLacuna(r.semLacuna); await loadAll(); integ(); });
 }
@@ -564,7 +504,7 @@ function setPref(k, v) { PREF.set(k, v); DB.setMeta(k, v).catch(() => {}); if (k
 const H = {
   $, esc, fmt, MATS, PREF, G2N, FS: FS_OPCOES, get ACTIVE() { return ACTIVE; },
   go: r => go(r), banners: o => banners(o), bannerBackup: () => bannerBackup(), bindBanners: () => bindBanners(), setPref, aviso: h => aviso(h),
-  limite: () => { const d = diaDeISO(PREF.get("pref:prova") || ""); return d == null ? null : d - 1; }, // véspera da prova
+  limite: () => { const d = SS.diaDeISO(PREF.get("pref:prova") || ""); return d == null ? null : d - 1; }, // véspera da prova
   MODN, EST, liberado: k => MO.liberado(EST.get(k), S.today()),
   /** Matérias com pelo menos um módulo liberado: só elas entram em planos, sessões e recomendações. */
   matsLiberadas: () => { const ok = new Set(); for (const k of MODN.keys()) if (H.liberado(k)) ok.add(k.slice(0, k.indexOf(":"))); return [...MATS.values()].filter(M => ok.has(M.id)); },

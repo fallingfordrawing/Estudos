@@ -7,8 +7,7 @@ import { chips, incMeter, incHTML, minutosDe } from "./inicio.js";
 
 const pl = (n, a, b) => `${n} ${n === 1 ? a : b}`;
 const ha = d => { const n = today() - d; return n <= 0 ? "hoje" : n === 1 ? "ontem" : `há ${n} dias`; };
-const iso = d => new Date(d * 86400000).toISOString().slice(0, 10);
-const deISO = s => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s || ""); return m ? Math.floor(Date.UTC(+m[1], +m[2] - 1, +m[3]) / 86400000) : null; };
+const { isoDeDia: iso, diaDeISO: deISO } = SS;
 const UI = { filtro: null, abertos: new Set(), multi: false, sel: new Set() }; // só em memória: a tela volta como estava
 const FILTROS = [["aguarda", "Aguardando"], ["estudado", "Estudados"], ["revisar", "Para revisar"]];
 const nomeDe = (H, k) => { const i = k.indexOf(":"), Mt = H.MATS.get(k.slice(0, i)), x = Mt && Mt._mods.get(k.slice(i + 1)); return x ? x.nome : ""; };
