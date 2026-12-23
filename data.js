@@ -494,6 +494,7 @@ export async function exportarHistorico(materiaId) {
 // (restaurá-las liberaria a trava de backup sem um backup novo). Nada disso faz parte do estado de estudo.
 const DADOS_V1 = ["materias", "lacunas", "arquivadas", "progresso", "orfaos"];
 const PLANO_DIA = "pref:planoDia"; // lista de matérias sugeridas hoje: refeita a cada dia, não entra em backup nem em ponto de recuperação
+const TEORIA_FEITA = "pref:teoriaV"; // 1.2.4: marca da passagem para “teoria libera o módulo” (modulos.js)
 const CONTROLE_META = ["ultimoBackup", "ultimoBackupCompleto", "respostasDesdeBackup", PLANO_DIA];
 const metaPersistente = x => !!x && typeof x.k === "string" && !CONTROLE_META.includes(x.k);
 const TODAS = DADOS_V1.concat(DB.STORES_NOVAS);
@@ -599,7 +600,7 @@ export async function restaurarPonto(n, opcoes = {}) {
   }
   // 1.2.0: pontos “tudo” guardam também as stores novas e o meta persistente (`novas`); pontos antigos, sem `novas`, não as tocam
   await DB.run(TODAS.concat(["recuperacao", "registro", "meta"]), t => {
-    t.del("meta", PLANO_DIA);
+    t.del("meta", PLANO_DIA); if (!d.soProgresso) t.put("meta", { k: TEORIA_FEITA, v: 0 }); // o ponto pode ser anterior à 1.2.4: confere de novo os módulos sem data (sem repetir o aviso)
     pontoRecuperacao(t, `Antes de voltar ao ponto de ${new Date(r.criadoEm).toLocaleString("pt-BR")}`, r.escopo === "tudo" ? null : r.materias, d.soProgresso ? { materias: [], lacunas: [], arquivadas: [], progresso: atual.progresso, orfaos: [], soProgresso: true } : r.escopo === "tudo" ? snapTudo(atual) : { materias: atual.materias, lacunas: atual.lacunas, arquivadas: atual.arquivadas, progresso: atual.progresso, orfaos: atual.orfaos, orfaosAusentes: ausentes, novas: novasAtual });
     if (r.escopo === "tudo") {
       DADOS_V1.forEach(s => t.clear(s));

@@ -10,15 +10,15 @@ const IND = { inicial: "dificuldade inicial", esquecimento: "possível esquecime
 
 export async function carregar(H) {
   const [rows, lacs, memL, sinal, marc] = await Promise.all([DB.getAll("respostas"), DB.getAll("lacunas", "geracao", 2), DB.getAll("memoria"), DB.getAll("sinalizacoes"), DB.getAllKeys("marcadas")]);
-  const lac = new Map(), nuc = [], relK = new Map();
+  const lac = new Map(), nuc = [], relK = new Map(), esp = new Set();
   for (const l of lacs) {
     const Mt = H.MATS.get(l.materia), a = Mt && Mt._ass.get(l.assunto);
     lac.set(l.uid, { mod: a ? a.modulo : "", ass: a ? a.nome || l.assunto : l.assunto, ref: l.pagina != null ? "p. " + [].concat(l.pagina).join("–") : null, rel: l.relevancia });
     const k = M.chave(l.materia, l); if (l.relevancia && !relK.has(k)) relK.set(k, l.relevancia);
-    nuc.push({ k, materia: l.materia, mod: a ? a.modulo : "" });
+    if (!a || H.liberado(l.materia + ":" + a.modulo)) nuc.push({ k, materia: l.materia, mod: a ? a.modulo : "" }); else esp.add(l.materia + ":" + a.modulo); // 1.2.4: módulo que espera a teoria não é pendência nem dificuldade
   }
   nuc.forEach(n => { n.rel = relK.get(n.k); });
-  return { lacs, rows, lac, nuc, mem: new Map(memL.map(r => [r.k, r])), sinal, marc };
+  return { lacs, rows, lac, nuc, mem: new Map(memL.map(r => [r.k, r])), sinal, marc, esp };
 }
 const num = n => String(n), plur = (n, a, b) => `${n} ${n === 1 ? a : b}`, pct = (a, b) => b ? Math.round(a / b * 100) + "%" : "–";
 const barra = (v, t) => `<i style="width:${t ? Math.max(v ? 2 : 0, Math.round(v / t * 100)) : 0}%"></i>`;
@@ -41,7 +41,7 @@ function cartaoEvolucao(D, hoje) {
   ${acu.resp || acu.livre ? `<details class="ming"><summary>Respostas por tipo</summary><table class="rep"><tr><th></th><th class="n">7 dias</th><th class="n">Total</th></tr>${tipo("Acertos seguros", "normais")}${tipo("Acertos com dúvida", "duvidas")}${tipo("Chutes", "chutes")}${tipo("Erros", "erros")}${tipo("Total", "resp")}</table>${acu.livre ? `<p class="hint">Treino livre e repescagem: ${acu.livre} (fora destes números).</p>` : ""}</details><p class="hint">Acerto = certo, sem dúvida nem chute.</p>` : `<p class="hint">Os números aparecem depois das primeiras respostas.</p>`}</div>`;
 }
 function cartaoAtencao(H, D, hoje, textos, pers) {
-  const { esc, fmt } = H, dg = E.diagnostico(D.rows, D.lac, hoje);
+  const { esc, fmt } = H, dg = E.diagnostico(D.esp.size ? D.rows.filter(r => { const l = D.lac.get(r.u); return !l || !D.esp.has(SS.materiaDe(r.u) + ":" + l.mod); }) : D.rows, D.lac, hoje);
   const mods = dg.map(x => { const [m, mod] = [x.id.slice(0, x.id.indexOf(":")), x.id.slice(x.id.indexOf(":") + 1)], Mt = H.MATS.get(m);
     return `<div class="aten"><h3>${esc(Mt ? Mt.nome : m)} · ${esc(mod)} ${esc(nomeMod(Mt, mod))}</h3><p>${plur(x.resp, "resposta", "respostas")} em ${plur(x.dias, "dia", "dias")}.${x.umDia ? " Houve bastante dificuldade logo no primeiro contato; a recorrência só pode ser avaliada com mais dias." : ""}${x.assuntos.length ? ` Principais assuntos: ${x.assuntos.map(a => `${esc(a.ass)}${a.paginas.length ? " (" + esc(a.paginas.join(", ")) + ")" : ""}`).join("; ")}.` : ""}</p>
     ${x.indicios.length ? `<p class="hint">Indício${x.indicios.length > 1 ? "s" : ""}: ${x.indicios.map(i => IND[i]).join(", ")}. ${x.indicios.map(i => E.ORIENTACAO[i]).join(" ")}</p>` : ""}<button class="sec dgRev" data-m="${esc(m)}" data-mod="${esc(mod)}">Revisar este módulo</button></div>`; }).join("");
@@ -51,12 +51,12 @@ function cartaoAtencao(H, D, hoje, textos, pers) {
   ${itens ? `<h3>Conhecimentos que valem uma releitura</h3><p class="hint">Voltaram a ser difíceis em dias diferentes. Toque para reler a explicação antes da próxima prática.</p>${itens}` : ""}${mods || itens ? `<p class="hint">São indícios para orientar a revisão, não conclusões.</p>` : ""}</div>`;
 }
 function cartaoMemoria(H, D, hoje) {
-  const { esc } = H, por = E.porMateria(D.nuc, D.mem, D.rows, D.lac, hoje); if (!por.size) return `<div class="box"><h2>Cobertura e memória estimada</h2><p>O sistema novo ainda não tem atividades neste aparelho.</p></div>`;
+  const { esc } = H, por = E.porMateria(D.nuc, D.mem, D.rows.filter(r => { const l = D.lac.get(r.u); return l && !D.esp.has(SS.materiaDe(r.u) + ":" + l.mod); }), D.lac, hoje); if (!por.size) return `<div class="box"><h2>Cobertura e memória estimada</h2><p>${D.esp.size ? "Nenhum módulo liberado ainda. Registre a teoria estudada na aba Módulos." : "O sistema novo ainda não tem atividades neste aparelho."}</p></div>`;
   const T = { total: 0, vistos: 0, firme: 0, estavel: 0, consolidando: 0, reforcar: 0 }; for (const p of por.values()) { T.total += p.total; T.vistos += p.vistos; for (const k in FAIXA) T[k] += p.faixas[k]; }
   const cont = p => p.resp ? `${p.normais} ${p.normais === 1 ? "acerto" : "acertos"} em ${plur(p.resp, "resposta", "respostas")}` : "ainda sem respostas";
   const lin = [...por].map(([m, p]) => { const Mt = H.MATS.get(m), ord = new Map(((Mt && Mt.modulos) || []).map((x, i) => [x.id, i]));
     return `<details class="pmat"><summary><span><b>${esc(Mt ? Mt.nome : m)}</b><em>${p.vistos} de ${p.total}</em></span>${p.vistos >= 5 ? faixas(p.faixas) : ""}<small>${cont(p)}</small></summary>${[...p.mods].sort((a, b) => (ord.get(a[0]) ?? 99) - (ord.get(b[0]) ?? 99)).map(([id, y]) => `<div class="pmod"><p><b>${esc(id)}</b> ${esc(nomeMod(Mt, id))}<em>${y.vistos} de ${y.total}</em></p>${y.vistos >= 5 ? faixas(y.faixas) : ""}<small>${cont(y)}${y.resp ? `${y.duvidas ? ` · ${plur(y.duvidas, "dúvida", "dúvidas")}` : ""}${y.chutes ? ` · ${plur(y.chutes, "chute", "chutes")}` : ""}${y.erros ? ` · ${plur(y.erros, "erro", "erros")}` : ""}` : ""}</small></div>`).join("")}</details>`; }).join("");
-  return `<div class="box"><h2>Cobertura e memória estimada</h2><p><b>${T.vistos}</b> de ${T.total} conhecimentos já apresentados. Destes, quanto você provavelmente lembra hoje:</p>${T.vistos ? faixas(T) + legenda(T) : ""}<p class="hint">É uma estimativa, não uma certeza nem uma previsão de nota. Conta núcleos únicos: versões do mesmo conhecimento contam uma vez.</p><h3>Por matéria e módulo</h3><p class="hint">Quantos conhecimentos já foram apresentados; a barra mostra quanto você lembra deles (a partir de 5).</p>${lin}</div>`;
+  return `<div class="box"><h2>Cobertura e memória estimada</h2><p><b>${T.vistos}</b> de ${T.total} conhecimentos já apresentados. Destes, quanto você provavelmente lembra hoje:</p>${T.vistos ? faixas(T) + legenda(T) : ""}<p class="hint">É uma estimativa, não uma certeza nem uma previsão de nota. Conta núcleos únicos: versões do mesmo conhecimento contam uma vez.${D.esp.size ? ` Só entram os módulos que você já estudou; ${plur(D.esp.size, "outro aguarda", "outros aguardam")} a teoria.` : ""}</p><h3>Por matéria e módulo</h3><p class="hint">Quantos conhecimentos já foram apresentados; a barra mostra quanto você lembra deles (a partir de 5).</p>${lin}</div>`;
 }
 function cartaoRevisoes(D, hoje) {
   const a = E.agenda(D.nuc, D.mem, D.rows, hoje); if (!D.nuc.length) return "";
@@ -87,6 +87,6 @@ export async function planoCobertura(H) {
     lin.push(`<details><summary>${H.esc(Mt ? Mt.nome : m)}: ${num(cob[m].total - cob[m].nunca)} de ${num(cob[m].total)} núcleos apresentados</summary>${det}</details>`);
   }
   const el = document.createElement("div"); el.className = "box";
-  el.innerHTML = `<h2>Conteúdo já apresentado</h2>${lin.join("") || "<p>O sistema novo ainda não tem atividades neste aparelho.</p>"}${pend.length ? `<p class="hint">Sem revisão esta semana: ${pend.map(m => H.esc((H.MATS.get(m) || {}).nome || m)).join(", ")}. Quando quiser.</p>` : ""}`;
+  el.innerHTML = `<h2>Conteúdo já apresentado</h2>${lin.join("") || `<p>${D.esp.size ? "Nenhum módulo liberado ainda." : "O sistema novo ainda não tem atividades neste aparelho."}</p>`}${D.esp.size && lin.length ? `<p class="hint">Conta só os módulos cuja teoria você já estudou.</p>` : ""}${pend.length ? `<p class="hint">Sem revisão esta semana: ${pend.map(m => H.esc((H.MATS.get(m) || {}).nome || m)).join(", ")}. Quando quiser.</p>` : ""}`;
   H.$("view").appendChild(el);
 }
