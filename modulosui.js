@@ -25,6 +25,7 @@ export function proximosTeoria(H) {
 const botoes = k => `<div class="hrow"><button type="button" class="sec" data-hoje="${k}">Estudei hoje</button><button type="button" class="sec" data-abrir="${k}" aria-expanded="false">Outra data</button></div><div class="tdata" data-painel="${k}" hidden></div>`;
 const painelHTML = (k, r, lib) => { const t = r && r.teoria != null && r.teoria <= today() ? r.teoria : null;
   return `<label class="pl">Data em que estudei<span><input type="date" class="tdt" max="${iso(today())}" value="${t != null ? iso(t) : ""}"></span></label>
+    <div class="hrow"><button type="button" class="pri" data-salvar="${k}">Salvar data</button></div>
     <div class="hrow"><button type="button" class="sec" data-ontem="${k}">Ontem</button><button type="button" class="sec" data-sem="${k}">Já estudei, sem lembrar a data</button>${lib ? `<button type="button" class="sec" data-tirar="${k}">Ainda não estudei</button>` : ""}</div>
     ${lib ? `<p class="hint">“Ainda não estudei” retira o módulo do planejamento. O que você já praticou fica guardado e volta quando registrar a teoria.</p>` : ""}<p class="hmsg er" role="alert" hidden></p>`; };
 
@@ -40,7 +41,9 @@ function ligar(H, raiz, pronto) {
   em("[data-abrir]", b => b.onclick = () => {
     const k = b.dataset.abrir, p = b.closest(".tmod").querySelector("[data-painel]"); p.hidden = !p.hidden; b.setAttribute("aria-expanded", String(!p.hidden)); if (p.hidden) return;
     p.innerHTML = painelHTML(H.esc(k), H.EST.get(k), H.liberado(k)); const q = s => p.querySelector(s), dt = q(".tdt");
-    dt.onchange = () => { const d = deISO(dt.value); if (d != null) gravar([k], { teoria: d }, dt); };
+    // 1.2.6: só grava no botão. No iPhone, abrir o calendário vazio já preenche "hoje" e dispara `change`: gravar ali redesenhava a tela antes da escolha.
+    dt.onchange = () => { q(".hmsg").hidden = true; };
+    q("[data-salvar]").onclick = e => { const d = deISO(dt.value); if (d == null) { const m = q(".hmsg"); m.textContent = "Escolha a data antes de salvar."; m.hidden = false; return; } gravar([k], { teoria: d }, e.target); };
     q("[data-ontem]").onclick = e => gravar([k], { teoria: today() - 1 }, e.target); q("[data-sem]").onclick = e => gravar([k], { situacao: "estudado" }, e.target);
     if (q("[data-tirar]")) q("[data-tirar]").onclick = e => gravar([k], { situacao: "aguarda" }, e.target);
   });
@@ -62,7 +65,9 @@ export function teoriaInicio(H) {
 export function ligarTeoria(H, refazer) {
   const v = H.$("view"); v.querySelectorAll("[data-irmod]").forEach(b => b.onclick = () => H.go({ v: "modulos" }));
   const ok = v.querySelector("[data-okmod]"); if (ok) ok.onclick = () => { H.setPref(MO.AVISO, null); v.querySelector("#tAviso").remove(); };
-  const el = v.querySelector("#tIni"); if (el) ligar(H, el, refazer);
+  const el = v.querySelector("#tIni"); if (el) ligar(H, el, async () => { // o quadro continua aberto e no mesmo lugar, para registrar o próximo
+    const y = scrollY, aberto = el.tagName !== "DETAILS" || el.open; await refazer(); const n = v.querySelector("#tIni"); if (n && aberto) n.open = true; scrollTo(0, y);
+  });
 }
 
 /* ---------- aba Módulos ---------- */

@@ -1,6 +1,6 @@
 // sw.js — guarda o app para funcionar offline. Só guarda os ARQUIVOS DO APP; seus dados ficam no IndexedDB.
 // Ao publicar uma versão nova, mude VERSION (o navegador percebe que este arquivo mudou).
-const VERSION = "1.2.5";
+const VERSION = "1.2.6";
 // o nome do cache inclui o endereço (escopo) do app: duas cópias no mesmo usuario.github.io não apagam o cache uma da outra
 const ESCOPO = self.registration.scope;
 const CACHE = "tj-app-" + VERSION + "@" + ESCOPO;
