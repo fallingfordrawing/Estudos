@@ -23,6 +23,10 @@ export async function registrar(ks, v, hoje = today()) {
   return novas;
 }
 
+/** Desfazer: devolve as linhas como estavam. ant[i]: linha anterior de ks[i], ou undefined se não havia registro (a linha criada sai). */
+export const linhas = ks => DB.getMany("estudos", ks);
+export const restaurar = (ks, ant) => DB.run(["estudos"], t => ks.forEach((k, i) => ant[i] ? t.put("estudos", ant[i]) : t.del("estudos", k)));
+
 /** Passagem para a 1.2.4 (uma vez por conjunto de dados; repete depois de restaurar um backup antigo). Não inventa datas:
  *  módulo sem data mas com aprendizado → "praticado" (continua liberado, para conferir); sem data e sem aprendizado → aguardando; data futura → vira só previsão.
  *  Devolve {praticado:[k], aguarda:[k]} ou null se já foi feita. lacs: atividades ativas da geração 2; modDe(l) → id do módulo. */

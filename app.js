@@ -10,7 +10,7 @@ import * as EU from "./estatui.js";
 import * as MO from "./modulos.js";
 import { viewModulos, cronogramaHTML, importarCronograma } from "./modulosui.js";
 
-export const APP_VERSION = "1.2.6";
+export const APP_VERSION = "1.2.7";
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const fmt = s => esc(s).replace(/\*\*(.+?)\*\*/g, "<mark>$1</mark>").replace(/\n/g, "<br>");
@@ -570,7 +570,9 @@ const H = {
   matsLiberadas: () => { const ok = new Set(); for (const k of MODN.keys()) if (H.liberado(k)) ok.add(k.slice(0, k.indexOf(":"))); return [...MATS.values()].filter(M => ok.has(M.id)); },
   nMateriasG2: () => H.matsLiberadas().length || 1,
   /** Registra (ou retira) a teoria e ajusta a sessão aberta. O plano do dia se refaz sozinho (a assinatura muda). */
-  teoria: async (ks, v) => { await MO.registrar(ks, v); await lerEstudos(); await SS.ajustarSessao(l => { const M = MATS.get(l.materia), a = M && M._ass.get(l.assunto); return a ? a.modulo : null; }, H.liberado, ks); },
+  teoria: async (ks, v) => { await MO.registrar(ks, v); await H.teoriaMudou(ks); },
+  desfazerTeoria: async (ks, ant) => { await MO.restaurar(ks, ant); await H.teoriaMudou(ks); },
+  teoriaMudou: async ks => { await lerEstudos(); await SS.ajustarSessao(l => { const M = MATS.get(l.materia), a = M && M._ass.get(l.assunto); return a ? a.modulo : null; }, H.liberado, ks); },
   respostaGravada: () => { respostasDesdeBackup++; DB.setMeta("respostasDesdeBackup", respostasDesdeBackup).catch(() => {}); },
   sair: () => go({ v: "home" }), sessaoEncerrada: () => {}, planoHoje: async () => { const p = await montarPlano(H); return p && p.hoje; },
   iniciarSessao: cfg => { const g = SS.registrarInicio(PREF.get(SS.CHAVE_DIA), cfg, S.today()); if (g) setPref(SS.CHAVE_DIA, g); return QZ.iniciar(cfg); }, retomarSessao: snap => QZ.retomarSessao(snap)

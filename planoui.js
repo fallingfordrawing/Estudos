@@ -18,6 +18,7 @@ export async function viewPlano(H, abrir) {
   let h = `<div class="box" id="cro" hidden></div><div class="box"><h2>Meta e prova</h2>
     <label class="pl">Meta diária<span><input id="pMeta" type="number" inputmode="numeric" min="10" max="600" step="5" value="${num(PREF.get("pref:meta"), 10, 600, 60)}"> min</span></label>
     <label class="pl">Data da prova<span><input id="pProva" type="date" value="${esc(prova)}"></span></label>
+    <div class="hrow"><button type="button" class="sec" id="pProvaOk" disabled>Salvar data da prova</button></div>
     <p class="hint">${dias != null && dias >= 0 ? "A data da prova ajusta o ritmo do planejamento." : "Sem a data da prova, o planejamento usa o ritmo normal."} Tudo fica só neste aparelho.</p></div>
   <div class="box"><h2>Minutos por matéria</h2><p class="hint">Usados quando você começa uma sessão por tempo. Padrão: 15 min. No plano do dia, o bloco encolhe quando a matéria tem pouco a praticar e cresce quando a meta tem tempo sobrando.</p>${[...MATS.values()].map(M => `<label class="pl">${esc(M.nome)}<span><input class="pMin" data-m="${esc(M.id)}" type="number" inputmode="numeric" min="5" max="180" step="5" value="${num(PREF.get("pref:min:" + M.id), 5, 180, 15)}"> min</span></label>`).join("")}</div>
   <div class="box"><h2>Teoria estudada</h2><p class="hint">${nAg ? `${nAg === 1 ? "1 módulo aguarda" : `${nAg} módulos aguardam`} o registro da teoria e ${nAg === 1 ? "fica" : "ficam"} fora do plano até lá.` : "Todos os módulos do app já têm a teoria registrada."} Os estudados nos últimos 7 dias entram primeiro.</p><div class="hrow"><button class="sec" id="pMod">Registrar ou conferir em Módulos</button></div>`;
@@ -26,7 +27,10 @@ export async function viewPlano(H, abrir) {
   pj.ontoggle = e => { if (e.target === pj) conferirProjecao(H); }; document.addEventListener("visibilitychange", ver); // ao voltar ao app (outro dia, por exemplo) confere de novo
   cronograma(H);
   $("pMeta").onchange = e => { const v = num(e.target.value, 10, 600, 60); e.target.value = v; H.setPref("pref:meta", v); cronograma(H); conferirProjecao(H, true); };
-  $("pProva").onchange = e => { const v = diaDeISO(e.target.value) != null ? e.target.value : ""; H.setPref("pref:prova", v); cronograma(H); conferirProjecao(H, true); };
+  // 1.2.7: só grava no botão. No iPhone, abrir o calendário vazio já preenche "hoje" e dispara `change`.
+  const provaEm = () => diaDeISO($("pProva").value) != null ? $("pProva").value : "", botaoProva = () => { const b = $("pProvaOk"), v = provaEm(); b.disabled = v === (PREF.get("pref:prova") || ""); b.textContent = v || b.disabled ? "Salvar data da prova" : "Retirar data da prova"; };
+  $("pProva").oninput = $("pProva").onchange = botaoProva;
+  $("pProvaOk").onclick = () => { H.setPref("pref:prova", provaEm()); botaoProva(); $("pProvaOk").textContent = provaEm() ? "Data salva" : "Data retirada"; cronograma(H); conferirProjecao(H, true); };
   $("view").querySelectorAll(".pMin").forEach(i => i.onchange = () => { const v = num(i.value, 5, 180, 15); i.value = v; H.setPref("pref:min:" + i.dataset.m, v); cronograma(H); conferirProjecao(H, true); });
   $("pMod").onclick = () => H.go({ v: "modulos" });
   if (abrir === "projecao") { pj.open = true; pj.scrollIntoView({ block: "start" }); }
