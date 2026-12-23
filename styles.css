@@ -345,8 +345,8 @@ mark.df{background:var(--mark);color:inherit;border-radius:3px;padding:0 2px}
 .tmod .hrow{margin-top:6px}.tmod .hrow button{min-height:44px;padding:6px 12px;font-size:14.5px}.tmod .pkc{align-items:flex-start;font-weight:500}.tmod .pkc>span{flex:1;min-width:0}
 .box .tmod .ming{padding:0;border:0}.tdata{padding:8px 10px;margin-top:8px;border-radius:12px;background:var(--soft2)}
 .box .tmat>summary{display:flex;justify-content:space-between;gap:8px;position:relative;padding-right:24px}.box .tmat>summary:after{position:absolute;right:2px}.tmat>summary small{font-weight:500;color:var(--muted);font-size:13px;white-space:nowrap}
-.tdata input[type=date],.tbar input[type=date]{min-height:44px;border-radius:10px;border:1px solid var(--rule);background:var(--card);color:var(--ink);font:600 15px var(--f);padding:0 8px}
-.tdata input[type=date],.tbar input[type=date],.pl input[type=date]{min-width:150px}
+.tdata input[type=date],.tbar input[type=date]{min-height:44px;border-radius:10px;border:1px solid var(--rule);background:var(--card);color:var(--ink);font:600 16px var(--f);padding:0 8px} /* 16px: abaixo disso o iPhone dá zoom ao tocar no campo */
+.tdata input[type=date],.tbar input[type=date],.pl input[type=date]{min-width:150px;max-width:100%}.tdata .pl,.tbar .pl{flex-wrap:wrap}
 .tbar{position:sticky;bottom:calc(64px + env(safe-area-inset-bottom));box-shadow:0 -2px 14px rgba(0,0,0,.14);z-index:4}
 .funil{margin:8px 0}.funil>div{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 8px;font-size:14px;margin-bottom:8px}.funil i{grid-column:1/-1;display:block;height:8px;border-radius:4px;background:var(--pen)}
 .tmod .hrow{display:flex;flex-direction:row;gap:8px}.tmod .hrow button{flex:1 1 0;width:auto;margin:0}.tdata .hrow{flex-wrap:wrap}.tdata .hrow button{flex:1 1 45%}
