@@ -32,8 +32,8 @@ const painelHTML = (k, r, lib) => { const t = r && r.teoria != null && r.teoria 
 /** Liga os botões de registro dentro de `raiz`. pronto(ks) é chamado depois de gravar. */
 function ligar(H, raiz, pronto) {
   const gravar = async (ks, v, el) => {
-    const antes = v.situacao !== "aguarda" && !ks.some(H.liberado) ? { situacao: "aguarda" } : null; // toque por engano: dá para desfazer
-    try { await H.teoria(ks, v); await pronto(ks, v, antes); }
+    try { const antes = v.situacao !== "aguarda" && !ks.some(H.liberado) ? await MO.linhas(ks) : null; // toque por engano: Desfazer devolve o registro como estava
+      await H.teoria(ks, v); await pronto(ks, v, antes); }
     catch (e) { const m = el && el.closest("[data-painel]") && el.closest("[data-painel]").querySelector(".hmsg"); if (m) { m.textContent = e.message || String(e); m.hidden = false; } else alert("Não consegui salvar: " + (e.message || e)); }
   };
   const em = (s, f) => raiz.querySelectorAll(s).forEach(f);
@@ -106,15 +106,16 @@ export async function viewModulos(H, r = {}) {
   v.querySelectorAll("[data-est]").forEach(b => b.onclick = () => { const k = b.dataset.est, m = k.slice(0, k.indexOf(":")); H.iniciarSessao({ modo: "tempo", blocos: [{ materia: m, minutos: minDe(m), modulos: [k.slice(m.length + 1)] }] }); });
   const msg = (ks, x, antes) => { const e = $("moMsg"); if (!e) return; const q = ks.length === 1 ? `${matDe(H, ks[0])} ${ks[0].slice(ks[0].indexOf(":") + 1)}` : pl(ks.length, "módulo", "módulos");
     e.innerHTML = `<span>${esc(x.situacao === "aguarda" ? `${q}: fora do plano até registrar a teoria. A prática ficou guardada.` : `${q}: teoria registrada. Já pode praticar.`)}</span>${antes ? `<button type="button" class="sec" id="moDesf">Desfazer</button>` : ""}`; e.hidden = false;
-    if (antes) $("moDesf").onclick = async () => { await H.teoria(ks, antes); await de(); };
+    if (antes) $("moDesf").onclick = async () => { await H.desfazerTeoria(ks, antes); await de(); };
     setTimeout(() => { if (e.isConnected) e.hidden = true; }, 8000); };
-  const gravar = ligar(H, v, async (ks, x, antes) => { await de(); msg(ks, x, antes); });
+  const gravar = ligar(H, v, async (ks, x, antes) => { UI.multi = false; UI.sel.clear(); await de(); msg(ks, x, antes); });
   if ($("moMulti")) $("moMulti").onclick = () => { UI.multi = !UI.multi; UI.sel.clear(); viewModulos(H); };
   if (UI.multi) {
     const conta = () => { $("moN").textContent = pl(UI.sel.size, "marcado", "marcados"); $("moOk").disabled = !UI.sel.size; };
     v.querySelectorAll(".tsel").forEach(c => c.onchange = () => { UI.sel[c.checked ? "add" : "delete"](c.value); conta(); });
     v.querySelectorAll("[data-tudo]").forEach(b => b.onclick = () => { b.closest(".tmat").querySelectorAll(".tsel").forEach(c => { c.checked = true; UI.sel.add(c.value); }); conta(); });
-    $("moOk").onclick = () => { const d = deISO($("moDt").value), ks = [...UI.sel]; UI.multi = false; UI.sel.clear(); gravar(ks, d != null ? { teoria: d } : { situacao: "estudado" }); }; conta();
+    // a seleção só é limpa depois de gravar: se a data for recusada, basta corrigir e tocar de novo
+    $("moOk").onclick = async () => { const b = $("moOk"), d = deISO($("moDt").value), ks = [...UI.sel]; if (!ks.length) return; b.disabled = true; await gravar(ks, d != null ? { teoria: d } : { situacao: "estudado" }, b); if (b.isConnected) conta(); }; conta();
   }
 }
 
