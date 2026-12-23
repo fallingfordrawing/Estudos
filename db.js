@@ -100,5 +100,4 @@ export async function run(stores, fn) {
 export const getMeta = async (k, d) => { try { const r = await get("meta", k); return r ? r.v : d; } catch (e) { return d; } };
 export const setMeta = (k, v) => run(["meta"], t => t.put("meta", { k, v }));
 
-export async function wipeAll() { return run(Object.keys(STORES), t => Object.keys(STORES).forEach(s => t.clear(s))); }
 export const STORE_NAMES = Object.keys(STORES);

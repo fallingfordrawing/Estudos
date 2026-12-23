@@ -5,7 +5,6 @@ import * as SS from "./sessao.js";
 import { today } from "./srs.js";
 
 const LETRAS = "ABCDE";
-export const AUTO_OPCOES = [0, 5, 8, 12];          // avanço automático (s) após acerto; 0 = desligado (padrão)
 export const FS_OPCOES = [0.9, 1, 1.15, 1.3];      // tamanho da letra
 export const TIPOS_PROBLEMA = [["ambiguidade", "Mais de uma resposta possível"], ["erro", "Erro na questão"], ["divergencia", "Diverge da apostila"], ["redundancia", "Repetida"], ["pista", "Entrega a resposta"], ["explicacao", "Explicação fraca"], ["confundi", "Confundi com outro conceito"], ["duas", "As duas alternativas parecem corretas"], ["nao-entendi", "Ainda não entendi a explicação"], ["certeza", "Eu tinha certeza da resposta errada"], ["outro", "Outro"]];
 
@@ -23,7 +22,7 @@ export function compararAlternativas(a, b, esc) {
 export function criarQuiz(H) {
   const { $, esc, fmt, MATS } = H;
   let s = null, L = null, alts = [], certaId = "", tick = null, nTick = 0, pausado = false, autoTmr = null, ocupado = false, ativa = false;
-  let lp = null, suprime = null, pend = [], fimSessao = null;
+  let lp = null, suprime = null, pend = [];
   const lacs = new Map(), g2 = new Map();
   const pref = (k, d) => (H.PREF.has(k) ? H.PREF.get(k) : d);
   const A = () => s && s.atual;
@@ -235,7 +234,7 @@ export function criarQuiz(H) {
     await encerrar();
   }
   async function encerrar() {
-    SS.pausar(s, Date.now()); pausado = true; s.fimFeito = true; clearInterval(tick); tick = null; fimSessao = s;
+    SS.pausar(s, Date.now()); pausado = true; s.fimFeito = true; clearInterval(tick); tick = null;
     try { await SS.apagarSessao(); } catch (e) { /* a sessão expira sozinha */ }
     let dia = { minutos: 0, materias: 0, questoes: 0 }; try { dia = await SS.resumoDoDia(); } catch (e) {}
     const minSess = Math.round(s.totalMs / 60000), n = s.feitas.length, rep = s.feitas.filter(x => x.r === "erro" || x.r === "chute"), meta = pref("pref:meta", SS.PADRAO_META), bateu = dia.minutos >= meta;
@@ -294,7 +293,7 @@ export function criarQuiz(H) {
 
   /* ---------- API ---------- */
   async function abrir() {
-    ativa = true; montar(); fimSessao = null; pend = [];
+    ativa = true; montar(); pend = [];
     if (A()) { L = await lacuna(A().u); if (!L) { s.atual = null; await proxima(); } else { prepararAlts(L); SS.retomar(s, Date.now()); pausado = false; desenhar(); } } else { SS.retomar(s, Date.now()); await proxima(); }
   }
   function iniciar(cfg) {

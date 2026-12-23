@@ -202,7 +202,6 @@ export function precisaReplanejar(b) {
 }
 
 /* ---------- respostas e memória ---------- */
-export const notaDeResposta = r => M.notaDe(r);
 export const retDe = rel => P.PADRAO.ret[REL.includes(rel) ? rel : "media"];
 /** Aplica a resposta declarada ao estado de memória de ANTES da resposta (sem contar duas vezes ao trocar dúvida/chute). */
 export function memoriaApos(a, r, dia) {
@@ -242,7 +241,6 @@ export function concluirQuestao(s) {
 let fila = Promise.resolve();
 const enfileirar = fn => (fila = fila.catch(() => {}).then(fn));
 const copia = o => JSON.parse(JSON.stringify(o));
-export const aguardarGravacoes = () => fila.catch(() => {});
 export function salvarSessao(s) {
   s.atualizada = Date.now(); const c = copia(s);
   return enfileirar(() => DB.run(["meta"], t => t.put("meta", { k: CHAVE, v: c })));
@@ -290,7 +288,10 @@ export const DIAS_RETORNO_MATERIA = 7;       // uma matéria sem prática há 7 
 export const MOTIVOS = { hoje: "Recomendado para hoje", recente: "Teoria estudada recentemente", revisar: "Momento de revisar", reforco: "Reforço recomendado",
   novo: "Conteúdo ainda não apresentado", consolidado: "Conhecimento consolidado", alta: "Alta incidência na VUNESP", retomar: "Boa hora de retomar esta matéria", primeira: "Matéria ainda sem prática" };
 const ORDEM_MOTIVOS = ["recente", "revisar", "reforco", "novo", "alta"];
-export const fmtDia = d => { if (d == null) return ""; const [, m, dd] = new Date(d * 86400000).toISOString().slice(0, 10).split("-"); return `${dd}/${m}`; };
+/** Dia (número) ↔ data AAAA-MM-DD; diaDeISO devolve null se não for uma data. */
+export const isoDeDia = d => new Date(d * 86400000).toISOString().slice(0, 10);
+export const diaDeISO = iso => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso || ""); return m ? Math.floor(Date.UTC(+m[1], +m[2] - 1, +m[3]) / 86400000) : null; };
+export const fmtDia = d => { if (d == null) return ""; const [, m, dd] = isoDeDia(d).split("-"); return `${dd}/${m}`; };
 const MESES = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"], SEM = ["dom", "seg", "ter", "qua", "qui", "sex", "sáb"];
 export const rotuloDia = (d, hoje) => { const t = new Date(d * 86400000); return d === hoje ? "Hoje" : d === hoje + 1 ? "Amanhã" : `${SEM[t.getUTCDay()]}, ${t.getUTCDate()} ${MESES[t.getUTCMonth()]}`; };
 
@@ -571,5 +572,5 @@ export function projetar(cen, cfg) {
   }
   return res;
 }
-export const chaveAlem = d => "pref:cra:" + new Date(d * 86400000).toISOString().slice(0, 10);   // "ultrapassar a meta" neste dia (escolha explícita)
-export const chaveDia = d => "pref:cr:" + new Date(d * 86400000).toISOString().slice(0, 10);   // personalização de um dia do cronograma
+export const chaveAlem = d => "pref:cra:" + isoDeDia(d);   // "ultrapassar a meta" neste dia (escolha explícita)
+export const chaveDia = d => "pref:cr:" + isoDeDia(d);   // personalização de um dia do cronograma

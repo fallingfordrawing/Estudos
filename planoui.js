@@ -5,10 +5,9 @@ import { today } from "./srs.js";
 import * as SS from "./sessao.js";
 import * as PJ from "./projecao.js";
 import * as MO from "./modulos.js";
-import { cartaoMateria, avisoMeta, feitasHTML, montarPlano, editorDia } from "./inicio.js";
+import { cartaoMateria, avisoMeta, feitasHTML, montarPlano, editorDia, ligarDia } from "./inicio.js";
 
-export const diaDeISO = iso => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso || ""); return m ? Math.floor(Date.UTC(+m[1], +m[2] - 1, +m[3]) / 86400000) : null; };
-export const isoDeDia = d => new Date(d * 86400000).toISOString().slice(0, 10);
+const { diaDeISO, isoDeDia } = SS;
 const num = (v, min, max, d) => { const n = Math.round(Number(v)); return Number.isFinite(n) && n >= min && n <= max ? n : d; };
 
 export async function viewPlano(H, abrir) {
@@ -38,7 +37,7 @@ export async function viewPlano(H, abrir) {
 
 /** Próximos 7 dias: hoje é o plano real (o mesmo do Início); os demais são uma projeção do mesmo planejador, numa cópia em memória. */
 async function cronograma(H, abrir) {
-  const { $, esc, MATS } = H, box = $("cro"); if (!box) return;
+  const { $, esc } = H, box = $("cro"); if (!box) return;
   const mats2 = H.matsLiberadas(); if (!mats2.length) { box.hidden = !H.MODN.size; box.innerHTML = `<h2>Próximos 7 dias</h2><p class="hint">Nenhum módulo com a teoria registrada ainda. Assim que você registrar o primeiro, em Módulos, o plano aparece aqui.</p>`; return; }
   const hoje = today();
   const vez = box._vez = (box._vez || 0) + 1; box.hidden = false; if (!box.querySelector(".dia")) box.innerHTML = `<h2>Próximos 7 dias</h2><p class="hint">Calculando…</p>`;
@@ -50,8 +49,7 @@ async function cronograma(H, abrir) {
   box.innerHTML = `<h2>Próximos 7 dias</h2><p class="hint">Hoje é o mesmo plano do Início. Os outros dias são uma estimativa: supõem que cada dia previsto foi estudado e se refazem com o que você realmente estudar. Você escolhe o que fazer em cada dia.</p>` + dias.map((d, i) => `<details class="dia" data-d="${d.dia}" ${i === 0 || d.dia === abrir ? "open" : ""}><summary><b>${esc(SS.rotuloDia(d.dia, hoje))}</b> · ${d.itens.length ? `${d.minutos} min` : i === 0 && d.completo ? "concluído" : "livre"}${situacao(d, i)}<span class="dnm">${esc(d.itens.map(x => x.nome).join(" · "))}</span></summary>
     ${i === 0 && d.feitas.length ? `<p class="hl">Já estudado hoje</p>${feitasHTML(d.feitas, esc)}${d.itens.length ? `<p class="hl">${d.voluntario ? "Se quiser continuar" : "Ainda no plano"}</p>` : ""}` : ""}${d.itens.length ? d.itens.map(x => cartaoMateria(x, H, { semBotoes: true, futuro: i > 0 })).join("") : i === 0 && d.completo ? "" : `<p class="hint">Nada pede revisão neste dia. Estude o que preferir.</p>`}
     ${d.personalizado ? `<p class="hint">Dia personalizado por você.</p>` : ""}${avisoMeta(d, esc)}<div class="hrow"><button class="sec" data-pers="${d.dia}">Personalizar o dia</button>${d.personalizado ? `<button class="sec" data-auto="${d.dia}">Voltar ao automático</button>` : ""}</div><div class="dped" id="dp${d.dia}" hidden></div></details>`).join("");
-  box.querySelectorAll("[data-alem]").forEach(b => b.onclick = () => { H.setPref(SS.chaveAlem(+b.dataset.alem), b.dataset.v === "1" ? true : null); cronograma(H, +b.dataset.alem); });
-  box.querySelectorAll("[data-auto]").forEach(b => b.onclick = () => { H.setPref(SS.chaveDia(+b.dataset.auto), null); cronograma(H, +b.dataset.auto); });
+  ligarDia(H, box, d => cronograma(H, d));
   box.querySelectorAll("[data-pers]").forEach(b => b.onclick = () => { const dia = +b.dataset.pers; editorDia(H, $("dp" + dia), dias.find(x => x.dia === dia), mats2, () => cronograma(H, dia)); });
 }
 

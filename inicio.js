@@ -75,6 +75,11 @@ export async function montarPlano(H, dias = 1, res) {
 }
 /** Blocos de uma sessão a partir dos itens do plano (`bloco`: tamanho do bloco inteiro, mesmo quando só resta uma parte). */
 const blocosDe = (itens, minDe) => itens.map(x => ({ materia: x.id, minutos: x.minutos, bloco: Math.max(x.minutos, minDe(x.id)) }));
+/** Botões "ultrapassar a meta" e "voltar ao automático" de um dia; depois chama refazer(dia). */
+export function ligarDia(H, el, refazer) {
+  const liga = (nome, grava) => el.querySelectorAll(`[data-${nome}]`).forEach(b => b.onclick = () => { const d = +b.dataset[nome]; grava(d, b); refazer(d); });
+  liga("alem", (d, b) => H.setPref(SS.chaveAlem(d), b.dataset.v === "1" ? true : null)); liga("auto", d => H.setPref(SS.chaveDia(d), null));
+}
 /** Editor das matérias de um dia (Início e Plano usam o mesmo). As já concluídas hoje aparecem marcadas e não voltam ao plano. */
 export function editorDia(H, el, d, mats, pronto) {
   if (!el.hidden) { el.hidden = true; return; }
@@ -141,8 +146,7 @@ export async function viewInicio(H) {
   if (q("#hGo")) q("#hGo").onclick = () => H.iniciarSessao({ modo: "tempo", adicional: !!(sug && sug.voluntario), blocos: usaSug ? blocos(sug.itens) : simples.map(M => ({ materia: M.id, minutos: minDe(M.id) })) });
   $("view").querySelectorAll("[data-go]").forEach(b => b.onclick = () => { const it = sug.itens.find(x => x.id === b.dataset.go); H.iniciarSessao({ modo: "tempo", adicional: sug.voluntario, blocos: blocos([it]) }); });
   $("view").querySelectorAll("[data-pers]").forEach(b => b.onclick = () => { const it = sug.itens.find(x => x.id === b.dataset.pers); const bx = $("pk"); if (bx) bx.hidden = true; painel(H, opc, { materia: it.id, modulos: it.modulos.map(m => m.id), minutos: it.minutos }); });
-  $("view").querySelectorAll("[data-alem]").forEach(b => b.onclick = () => { H.setPref(SS.chaveAlem(+b.dataset.alem), b.dataset.v === "1" ? true : null); viewInicio(H); });
-  $("view").querySelectorAll("[data-auto]").forEach(b => b.onclick = () => { H.setPref(SS.chaveDia(+b.dataset.auto), null); viewInicio(H); });
+  ligarDia(H, $("view"), () => viewInicio(H));
   if (q("#hDia")) q("#hDia").onclick = () => editorDia(H, $("hDped"), sug, mats2, () => viewInicio(H));
   if (q("#hPick")) q("#hPick").onclick = () => painel(H, opc);
   $("view").querySelectorAll(".mat").forEach(b => b.onclick = () => H.go({ v: "mat", m: b.dataset.m }));
@@ -167,7 +171,10 @@ function bindModulos(div) {
 }
 
 /** Treino livre e sequência completa também só usam módulos já estudados. */
-const livreOk = (H, m, Mt, l) => { const a = Mt._ass.get(l.assunto); return !a || H.liberado(m + ":" + a.modulo); };
+const atividadesLivres = async (H, { materia: m, modulos }) => {
+  const Mt = H.MATS.get(m), set = modulos && new Set(modulos), modDe = l => (Mt._ass.get(l.assunto) || {}).modulo;
+  return (await DB.getAll("lacunas", "materia", m)).filter(l => SS.apresentavel(l) && (!Mt._ass.has(l.assunto) || H.liberado(m + ":" + modDe(l))) && (!set || set.has(modDe(l))));
+};
 /** Painel "Escolher matérias": modo, matérias, minutos ou questões, módulos. Seleção sempre manual. */
 function painel(H, { ordem, minDe, cen, concl, adicional }, pre) {
   const { $, esc, PREF } = H, box = $("pk"); if (!box.hidden) { box.hidden = true; return; }
@@ -205,12 +212,12 @@ function painel(H, { ordem, minDe, cen, concl, adicional }, pre) {
     // estudo adicional de uma matéria já concluída não muda o tempo padrão dela (o bloco de hoje continua concluído)
     if (modo === "tempo") sel.forEach(x => { if (!concl.has(x.materia)) H.setPref("pref:min:" + x.materia, x.v); });
     if (modo === "livre") {
-      const todas = []; for (const x of sel) { const Mt = H.MATS.get(x.materia), set = x.modulos && new Set(x.modulos); todas.push(...(await DB.getAll("lacunas", "materia", x.materia)).filter(l => SS.apresentavel(l) && livreOk(H, x.materia, Mt, l) && (!set || set.has((Mt._ass.get(l.assunto) || {}).modulo)))); }
+      const todas = []; for (const x of sel) todas.push(...await atividadesLivres(H, x));
       if (!todas.length) return erro("Não há atividades nesta seleção.");
       return H.iniciarSessao({ modo: "livre", blocos: [{ materia: "*", fila: SS.listaLivre(todas, Date.now()) }] });
     }
     if (modo === "sequencial" && seqTodas) {
-      const todas = []; for (const x of sel) { const Mt = H.MATS.get(x.materia), set = x.modulos && new Set(x.modulos); const L = (await DB.getAll("lacunas", "materia", x.materia)).filter(l => SS.apresentavel(l) && livreOk(H, x.materia, Mt, l) && (!set || set.has((Mt._ass.get(l.assunto) || {}).modulo))); todas.push(...SS.listaOrdenada(L, Mt)); }
+      const todas = []; for (const x of sel) todas.push(...SS.listaOrdenada(await atividadesLivres(H, x), H.MATS.get(x.materia)));
       if (!todas.length) return erro("Não há atividades nesta seleção.");
       return H.iniciarSessao({ modo: "livre", ordenado: true, blocos: [{ materia: "*", fila: todas }] });
     }

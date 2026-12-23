@@ -1,1 +1,1 @@
-{"versao": "1.2.7", "data": "2026-12-23", "notas": "Versão 1.2.7: a data da prova também só é gravada no botão; a seleção de vários módulos não se perde se a data for recusada; “Desfazer” devolve o módulo exatamente como estava."}
+{"versao": "1.2.8", "data": "2026-12-23", "notas": "Versão 1.2.8: limpeza interna do código, sem mudança no seu plano, nos seus dados ou no jeito de usar."}
