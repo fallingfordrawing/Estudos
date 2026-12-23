@@ -1,35 +1,26 @@
-// planoui.js — aba Plano mínima (meta, minutos por matéria, data da prova, datas de estudo da teoria) e ajustes. Etapa 4.4.
+// planoui.js — aba Plano (próximos dias, meta, minutos por matéria, data da prova e projeção) e ajustes. A teoria é registrada na aba Módulos (1.2.4).
 // O restante do Plano (cobertura, déficit, sugestões) é da 4.5.
 import * as DB from "./db.js";
 import { today } from "./srs.js";
 import * as SS from "./sessao.js";
 import * as PJ from "./projecao.js";
+import * as MO from "./modulos.js";
 import { cartaoMateria, avisoMeta, feitasHTML, montarPlano, editorDia } from "./inicio.js";
 
 export const diaDeISO = iso => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso || ""); return m ? Math.floor(Date.UTC(+m[1], +m[2] - 1, +m[3]) / 86400000) : null; };
 export const isoDeDia = d => new Date(d * 86400000).toISOString().slice(0, 10);
 const num = (v, min, max, d) => { const n = Math.round(Number(v)); return Number.isFinite(n) && n >= min && n <= max ? n : d; };
-export const PRECISAO = { hoje: "Hoje", ontem: "Ontem", exata: "Escolher data", "": "Data desconhecida" };
-/** Data desconhecida (ou "Escolher data" sem data) = null: nenhuma recência é atribuída automaticamente. */
-export const teoriaDe = (precisao, iso, hoje = today()) => precisao === "hoje" ? hoje : precisao === "ontem" ? hoje - 1 : precisao === "exata" ? diaDeISO(iso) : null;
 
-export async function viewPlano(H) {
+export async function viewPlano(H, abrir) {
   const { $, esc, MATS, PREF } = H, hoje = today();
-  const linhas = await DB.getAll("estudos"), E = new Map(linhas.map(r => [r.k, r]));
+  const nAg = [...H.MODN.keys()].filter(k => !H.liberado(k)).length;
   const prova = PREF.get("pref:prova") || "", dias = prova ? diaDeISO(prova) - hoje : null;
   let h = `<div class="box" id="cro" hidden></div><div class="box"><h2>Meta e prova</h2>
     <label class="pl">Meta diária<span><input id="pMeta" type="number" inputmode="numeric" min="10" max="600" step="5" value="${num(PREF.get("pref:meta"), 10, 600, 60)}"> min</span></label>
     <label class="pl">Data da prova<span><input id="pProva" type="date" value="${esc(prova)}"></span></label>
     <p class="hint">${dias != null && dias >= 0 ? "A data da prova ajusta o ritmo do planejamento." : "Sem a data da prova, o planejamento usa o ritmo normal."} Tudo fica só neste aparelho.</p></div>
   <div class="box"><h2>Minutos por matéria</h2><p class="hint">Usados quando você começa uma sessão por tempo. Padrão: 15 min. No plano do dia, o bloco encolhe quando a matéria tem pouco a praticar e cresce quando a meta tem tempo sobrando.</p>${[...MATS.values()].map(M => `<label class="pl">${esc(M.nome)}<span><input class="pMin" data-m="${esc(M.id)}" type="number" inputmode="numeric" min="5" max="180" step="5" value="${num(PREF.get("pref:min:" + M.id), 5, 180, 15)}"> min</span></label>`).join("")}</div>
-  <div class="box"><h2>Quando estudei a teoria</h2><p class="hint">Marque o módulo que você estudou na apostila. Módulos estudados nos últimos 7 dias entram primeiro no planejamento. Com “Data desconhecida”, o módulo não é tratado como recente.</p>`;
-  for (const M of MATS.values()) {
-    if (!(M.modulos || []).length) continue;
-    h += `<details><summary>${esc(M.nome)}</summary>${M.modulos.map(Mo => {
-      const k = M.id + ":" + Mo.id, r = E.get(k) || {}, p = r.teoria == null ? "" : r.teoria === today() ? "hoje" : r.teoria === today() - 1 ? "ontem" : "exata";
-      return `<div class="pt2" data-k="${esc(k)}"><b>Módulo ${esc(Mo.id)} · ${esc(Mo.nome)}</b><div class="pt2r"><select class="pSel" aria-label="Quando estudei o módulo ${esc(Mo.id)}">${Object.entries(PRECISAO).map(([v, n]) => `<option value="${v}" ${p === v ? "selected" : ""}>${n}</option>`).join("")}</select><input class="pData" type="date" value="${r.teoria != null && p === "exata" ? isoDeDia(r.teoria) : ""}" ${p === "exata" ? "" : "hidden"} aria-label="Data de estudo do módulo ${esc(Mo.id)}"></div></div>`;
-    }).join("")}</details>`;
-  }
+  <div class="box"><h2>Teoria estudada</h2><p class="hint">${nAg ? `${nAg === 1 ? "1 módulo aguarda" : `${nAg} módulos aguardam`} o registro da teoria e ${nAg === 1 ? "fica" : "ficam"} fora do plano até lá.` : "Todos os módulos do app já têm a teoria registrada."} Os estudados nos últimos 7 dias entram primeiro.</p><div class="hrow"><button class="sec" id="pMod">Registrar ou conferir em Módulos</button></div>`;
   $("view").innerHTML = h + `</div><details class="box" id="pjBox"><summary><b>Simular outras disponibilidades até a prova</b></summary><div id="pjCorpo"></div></details>`;
   const pj = $("pjBox"), ver = () => { if (!pj.isConnected) document.removeEventListener("visibilitychange", ver); else if (document.visibilityState === "visible") conferirProjecao(H); };
   pj.ontoggle = e => { if (e.target === pj) conferirProjecao(H); }; document.addEventListener("visibilitychange", ver); // ao voltar ao app (outro dia, por exemplo) confere de novo
@@ -37,21 +28,14 @@ export async function viewPlano(H) {
   $("pMeta").onchange = e => { const v = num(e.target.value, 10, 600, 60); e.target.value = v; H.setPref("pref:meta", v); cronograma(H); conferirProjecao(H, true); };
   $("pProva").onchange = e => { const v = diaDeISO(e.target.value) != null ? e.target.value : ""; H.setPref("pref:prova", v); cronograma(H); conferirProjecao(H, true); };
   $("view").querySelectorAll(".pMin").forEach(i => i.onchange = () => { const v = num(i.value, 5, 180, 15); i.value = v; H.setPref("pref:min:" + i.dataset.m, v); cronograma(H); conferirProjecao(H, true); });
-  $("view").querySelectorAll(".pt2").forEach(box => {
-    const k = box.dataset.k, sel = box.querySelector(".pSel"), dt = box.querySelector(".pData");
-    const salvar = async () => {
-      const p = sel.value; dt.hidden = p !== "exata"; const teoria = teoriaDe(p, dt.value);
-      try { const ant = (await DB.get("estudos", k)) || {}; await DB.run(["estudos"], t => t.put("estudos", Object.assign({}, ant, { k, materia: k.slice(0, k.indexOf(":")), teoria, precisao: teoria == null ? null : "exata" }))); conferirProjecao(H, true); } catch (e) { alert("Não consegui salvar: " + (e.message || e)); }
-    };
-    sel.onchange = salvar; dt.onchange = salvar;
-  });
+  $("pMod").onclick = () => H.go({ v: "modulos" });
+  if (abrir === "projecao") { pj.open = true; pj.scrollIntoView({ block: "start" }); }
 }
-
 
 /** Próximos 7 dias: hoje é o plano real (o mesmo do Início); os demais são uma projeção do mesmo planejador, numa cópia em memória. */
 async function cronograma(H, abrir) {
   const { $, esc, MATS } = H, box = $("cro"); if (!box) return;
-  const mats2 = [...MATS.values()].filter(M => (H.G2N.get(M.id) || 0) > 0); if (!mats2.length) return;
+  const mats2 = H.matsLiberadas(); if (!mats2.length) { box.hidden = !H.MODN.size; box.innerHTML = `<h2>Próximos 7 dias</h2><p class="hint">Nenhum módulo com a teoria registrada ainda. Assim que você registrar o primeiro, em Módulos, o plano aparece aqui.</p>`; return; }
   const hoje = today();
   const vez = box._vez = (box._vez || 0) + 1; box.hidden = false; if (!box.querySelector(".dia")) box.innerHTML = `<h2>Próximos 7 dias</h2><p class="hint">Calculando…</p>`;
   let dias;
@@ -78,30 +62,38 @@ function conferirProjecao(H, mudou) {
   if (mudou || !go || !PJC || !PJC.pronto || !$("pjOut").innerHTML) return telaProjecao(H);
   valeAinda(H, PJC).then(ok => { if (go.isConnected && !go._vez && !ok) telaProjecao(H); }).catch(() => {}); // igual: a tela fica como está
 }
-const lerForm = $ => ({ dias: num($("pjDias").value, 3, 7, 6), outra: num($("pjMeta").value || 0, 10, 600, 0), mods: num($("pjMod").value, 0, 12, 0) });
+const lerForm = $ => ({ dias: num($("pjDias").value, 3, 7, 6), outra: num($("pjMeta").value || 0, 10, 600, 0), mods: num($("pjMod").value, 0, 12, 0), fim: diaDeISO($("pjFim").value), dep: num($("pjDep").value || 0, 0, 300, 0) });
 const valeAinda = async (H, J) => { const L = await lerProjecao(H, J.form); return PJC === J && L.sig === J.sig && L.meta === J.meta; };
 const AVISO = t => `<p class="hint" id="pjVelho">${t} Toque em Simular para calcular de novo.</p>`;
 /** Lê tudo o que a projeção usa e a assinatura desses dados. */
 async function lerProjecao(H, form) {
   const { MATS, G2N, PREF } = H, dia = today(), limite = H.limite(), mats = [...MATS.values()].filter(M => (G2N.get(M.id) || 0) > 0).map(M => ({ id: M.id, nome: M.nome, Mt: M })), semNovo = [...MATS.values()].filter(M => !(G2N.get(M.id) > 0)).map(M => M.nome);
-  const minDe = id => num(PREF.get("pref:min:" + id), 5, 180, 15), [r, cen, rows] = await Promise.all([SS.resumoInicio(dia), SS.carregarCenario({ mats, dia, limite, nMaterias: H.nMateriasG2() }), DB.getAll("respostas")]);
-  return { dia, limite, mats, semNovo, minDe, r, cen, rows, meta: num(PREF.get("pref:meta"), 10, 600, 60), sig: PJ.assinatura(cen, rows, [dia, limite, form.dias, form.mods, r.minutos, mats.map(m => minDe(m.id)), semNovo]) };
+  // 1.2.4: módulos do app sem teoria entram na simulação até a data prevista (na ordem do cronograma, se houver um); nada é liberado de verdade
+  const crono = PREF.get(MO.CRONO) || null, fim = Math.min(Math.max(form.fim ?? MO.fimPadrao(dia, limite), dia), limite), aguarda = mats.flatMap(m => (m.Mt.modulos || []).map(x => m.id + ":" + x.id)).filter(k => H.MODN.has(k) && !H.liberado(k));
+  const entradas = PJ.entradas({ aguarda, crono, lib: H.liberado, existe: k => H.MODN.has(k), materia: id => (G2N.get(id) || 0) > 0, dia, fim }), mods = crono ? 0 : form.mods;
+  const minDe = id => num(PREF.get("pref:min:" + id), 5, 180, 15), [r, cen, rows] = await Promise.all([SS.resumoInicio(dia), SS.carregarCenario({ mats, dia, limite, nMaterias: mats.length }), DB.getAll("respostas")]);
+  return { dia, limite, fim, entradas, mods, mats, semNovo, minDe, r, cen, rows, meta: num(PREF.get("pref:meta"), 10, 600, 60), sig: PJ.assinatura(cen, rows, [dia, limite, form.dias, mods, form.dep, fim, entradas, r.minutos, mats.map(m => minDe(m.id)), semNovo]) };
 }
 /** Formulário. Só calcula quando a pessoa pede; nada é gravado e a meta não muda. */
 function telaProjecao(H) {
   const { $, PREF } = H, el = $("pjCorpo"), lim = H.limite();
   if (lim == null || lim - today() < 7) { el.innerHTML = `<p class="hint">${lim == null ? "Preencha a data da prova, em “Meta e prova”, para usar esta simulação." : "Faltam poucos dias para a prova: a simulação só faz sentido com uma semana ou mais pela frente."}</p>`; return; }
-  const c = $("pjDias") ? lerForm($) : PJC && PJC.form;
+  const c = $("pjDias") ? lerForm($) : PJC && PJC.form, crono = PREF.get(MO.CRONO) || null, nAg = [...H.MODN.keys()].filter(k => !H.liberado(k)).length, guard = diaDeISO(PREF.get(MO.FIM) || ""), fim0 = Math.min(Math.max(guard ?? MO.fimPadrao(today(), lim), today()), lim);
+  const nHip = MO.pendentes(crono, H.liberado).flatMap(x => x.ks).filter(k => !H.MODN.has(k) && (H.G2N.get(k.slice(0, k.indexOf(":"))) || 0) > 0).length;
   el.innerHTML = `<p class="hint">Repete o planejador do app dia a dia até a prova, com o seu ritmo e os seus acertos, para comparar tempos de estudo. É só uma consulta: nada é gravado e a sua meta não muda.</p>
     <label class="pl">Dias de estudo por semana<span><select id="pjDias">${[3, 4, 5, 6, 7].map(n => `<option ${n === (c ? c.dias : 6) ? "selected" : ""}>${n}</option>`).join("")}</select></span></label>
     <label class="pl">Outro tempo para comparar<span><input id="pjMeta" type="number" inputmode="numeric" min="10" max="600" step="5" placeholder="—" value="${c && c.outra ? c.outra : ""}"> min</span></label>
-    <label class="pl">Módulos novos por semana no app<span><input id="pjMod" type="number" inputmode="numeric" min="0" max="12" step="1" value="${c ? c.mods : 0}"></span></label>
-    <p class="hint" id="pjRit">Com 0, a simulação considera só o conteúdo que já está no app.</p>
+    <label class="pl">Concluir a teoria em<span><input id="pjFim" type="date" min="${isoDeDia(today())}" max="${isoDeDia(lim)}" value="${isoDeDia(fim0)}"></span></label>
+    <p class="hint">${nAg ? `Até essa data entram, aos poucos, ${nAg === 1 ? "o módulo do app que aguarda" : `os ${nAg} módulos do app que aguardam`} a teoria${nHip ? ` e ${nHip === 1 ? "1 módulo" : `${nHip} módulos`} do seu cronograma que ainda não ${nHip === 1 ? "está" : "estão"} no app (tamanho estimado)` : ""}. É só uma previsão: não libera nada.` : nHip ? `Até essa data entram ${nHip} módulos do seu cronograma que ainda não estão no app (tamanho estimado).` : "Todos os módulos do app já têm a teoria registrada. A data só conta para os módulos novos, abaixo."}</p>
+    <label class="pl">Minutos a mais por dia depois da teoria<span><input id="pjDep" type="number" inputmode="numeric" min="0" max="300" step="5" value="${c ? c.dep : 0}"> min</span></label>
+    <label class="pl" ${crono ? "hidden" : ""}>Outros módulos por semana, ainda fora do app<span><input id="pjMod" type="number" inputmode="numeric" min="0" max="12" step="1" value="${c ? c.mods : 0}"></span></label>
+    <p class="hint" id="pjRit">${crono ? "Ordem dos módulos: a do cronograma guardado em Ajustes." : "Com 0, a simulação considera só o conteúdo que já está no app."}</p>
     <div class="hrow"><button class="qprim" id="pjGo">Simular</button></div><div id="pjOut" aria-live="polite"></div>`;
-  DB.getAll("estudos").then(E => { const r = PJ.ritmoModulos(E.map(x => x.teoria), today()), e = $("pjRit"); if (e && r >= 0.5) e.textContent += ` Nas últimas 4 semanas, você marcou a teoria de cerca de ${Math.round(r)} ${Math.round(r) === 1 ? "módulo" : "módulos"} por semana.`; }).catch(() => {});
+  DB.getAll("estudos").then(E => { const r = PJ.ritmoModulos(E.map(x => x.teoria), today()), e = $("pjRit"); if (e && !crono && r >= 0.5) e.textContent += ` Nas últimas 4 semanas, você marcou a teoria de cerca de ${Math.round(r)} ${Math.round(r) === 1 ? "módulo" : "módulos"} por semana.`; }).catch(() => {});
   $("pjGo").onclick = () => calcular(H).catch(e => { const o = $("pjOut"); if (o) o.innerHTML = `<p class="hint">Não foi possível simular agora (${H.esc(e && e.message || e)}). O restante do Plano continua funcionando.</p>`; });
   // opção alterada: o resultado na tela deixa de corresponder ao formulário
-  ["pjDias", "pjMeta", "pjMod"].forEach(id => $(id).onchange = () => { const go = $("pjGo"), o = $("pjOut"); if (go._vez) go._vez = null; if (o.innerHTML) o.innerHTML = AVISO("As opções mudaram."); });
+  $("pjFim").addEventListener("change", () => H.setPref(MO.FIM, diaDeISO($("pjFim").value) != null ? $("pjFim").value : null)); // a previsão fica guardada; não muda o plano
+  ["pjDias", "pjMeta", "pjMod", "pjFim", "pjDep"].forEach(id => $(id).onchange = () => { const go = $("pjGo"), o = $("pjOut"); if (go._vez) go._vez = null; if (o.innerHTML) o.innerHTML = AVISO("As opções mudaram."); });
   if (!PJC || !PJC.pronto) return;
   const J = PJC, go = $("pjGo"); // o último cálculo só reaparece se nada do que ele usou mudou
   if (JSON.stringify(lerForm($)) !== JSON.stringify(J.form)) { $("pjOut").innerHTML = AVISO("As opções mudaram."); return; }
@@ -118,8 +110,8 @@ async function calcular(H) {
     if (!mats.length) { out.innerHTML = `<p class="hint">O sistema novo ainda não tem atividades neste aparelho.</p>`; return; }
     const rel = new Map(); for (const c of cen.values()) for (const l of c.base.lacs) rel.set(l.uid, l.relevancia);
     if (!PJC || PJC.sig !== L.sig) PJC = { sig: L.sig, feitos: new Map(), ds: PJ.desempenho(rows, rel), edital: PJ.edital(cen) };
-    const J = Object.assign(PJC, { form, meta, dia, pronto: false, mats, semNovo: L.semNovo, tempo: null });
-    const cfg = { mats, dia, limite, minDe, ult: r.ult, diasSemana: form.dias, modulosSemana: form.mods }; let feitas = 0, total = 0, t0 = performance.now();
+    const J = Object.assign(PJC, { form, meta, dia, pronto: false, mats, semNovo: L.semNovo, tempo: null, fim: L.fim, nEsp: L.entradas.length });
+    const cfg = { mats, dia, limite, minDe, ult: r.ult, diasSemana: form.dias, entradas: L.entradas, fim: L.fim, depois: form.dep, modulosSemana: L.mods }; let feitas = 0, total = 0, t0 = performance.now();
     const roda = async m => {
       if (J.feitos.has(m)) return true; const g = PJ.simular(cen, cfg, { meta: m, feito: r.minutos }, J.ds); let x;
       while (!(x = g.next()).done) if (performance.now() - t0 > 40) { const b = $("pjBar"); if (b) b.style.width = Math.min(98, 100 * (feitas + x.value) / total) + "%"; await pausa(); t0 = performance.now(); if (!vivo()) return false; }
@@ -141,18 +133,22 @@ function mostrar(H, alvo) {
   const barra = (n, v, tt) => `<div><span>${n}</span><i style="width:${pc(v, tt)}%"></i><b>${tt ? pc(v, tt) + "%" : "–"}</b></div>`, sinal = x => (x > 0 ? "+" : x < 0 ? "−" : "") + Math.abs(x);
   const lem = J.ds.confianca === "insuficiente" ? `<p class="hint"><b>Lembrança no dia da prova:</b> ainda sem base para estimar. Aparece quando houver pelo menos 100 revisões ao longo de 14 dias (hoje: ${J.ds.revisoes} em ${J.ds.dias} ${J.ds.dias === 1 ? "dia" : "dias"}).</p>`
     : `<p><b>Lembrança no dia da prova</b>${J.ds.confianca === "preliminar" ? " (estimativa preliminar)" : ""}</p>${RELS.map(k => { const x = r.rel[k]; return x.vistos ? `<p class="hint">Relevância ${TR[k]}: de ${pc(x.lemMin, x.vistos)}% a ${pc(x.lemMax, x.vistos)}% do que foi apresentado.</p>` : ""; }).join("")}`;
-  const ed = J.edital.filter(x => x.pct != null && x.questoes), qs = ed.reduce((s, x) => s + x.questoes, 0), ep = qs ? pc(ed.reduce((s, x) => s + x.questoes * x.pct, 0), 100 * qs) : null, semDado = J.edital.filter(x => x.pct == null).map(x => x.nome);
-  out.innerHTML = `<h3>Conteúdo apresentado até a prova</h3><p class="hint">Quanto do conteúdo ${J.form.mods ? "(o atual e o que ainda entraria)" : "atual do app"} você veria pelo menos uma vez, por relevância. Hoje: ${pc(hj[2], hj[1])}%. Toque num tempo para ver os detalhes.</p>
+  const ed = J.edital.filter(x => x.pct != null && x.questoes), qs = ed.reduce((s, x) => s + x.questoes, 0), ep = qs ? pc(ed.reduce((s, x) => s + x.questoes * x.pct, 0), 100 * qs) : null, ee = qs ? pc(ed.reduce((s, x) => s + x.questoes * x.est, 0), 100 * qs) : null, semDado = J.edital.filter(x => x.pct == null).map(x => x.nome);
+  const soma = f => RELS.reduce((s, k) => s + r.rel[k][f], 0), apx = r.futuros.total ? "cerca de " : "", noApp = t[1] - r.futuros.total, est = noApp - r.espera.total, dom = soma("dominados"), le = J.ds.confianca === "insuficiente" ? null : [soma("lemMin"), soma("lemMax")];
+  const passo = (n, v, tt, x) => `<div><span>${n}</span><b>${x || `${v} (${pc(v, tt)}%)`}</b><i style="width:${pc(v, tt)}%"></i></div>`;
+  const funil = `<div class="funil">${passo("Disponível no app hoje", noApp, t[1])}${passo("Com a teoria já registrada hoje", est, t[1])}${passo("Apresentado até a prova", t[0], t[1])}${passo("Praticado em 3 dias ou mais", prat, t[1])}${passo("Memória firme (60 dias ou mais)", dom, t[1])}${le ? passo("Provavelmente lembrado no dia da prova", Math.round((le[0] + le[1]) / 2), t[1], `${pc(le[0], t[1])}% a ${pc(le[1], t[1])}%`) : ""}</div><p class="hint">Percentuais sobre ${apx}${t[1]} conhecimentos: os do app${r.futuros.total ? " e os estimados" : ""}.</p>`;
+  const extra = J.form.dep ? ` (${minH(J.sel + J.form.dep)} depois da teoria)` : "";
+  out.innerHTML = `<h3>Conteúdo apresentado até a prova</h3><p class="hint">Quanto do conteúdo ${r.futuros.total ? "(o do app e o que ainda entraria)" : "do app"}${J.nEsp ? `, com a teoria concluída em ${SS.fmtDia(J.fim)},` : ""} você veria pelo menos uma vez, por relevância. Hoje: ${pc(hj[2], hj[1])}%. É uma estimativa: na prática, pode ficar de 5 a 10 pontos abaixo. Toque num tempo para ver os detalhes.</p>
     <table class="rep pjt"><tr><th>Por dia</th><th>Alta</th><th>Média</th><th>Baixa</th><th>Total</th></tr>${J.lista.map(linha).join("")}</table>
-    <div class="pjd"><h3>Com ${minH(J.sel)} por dia</h3>${J.sel === J.meta ? "" : `<p>Em relação à sua meta (${minH(J.meta)}): ${RELS.map(k => `<b>${sinal(d(k))}</b> de relevância ${TR[k]}`).join(", ")}.</p>`}
-    <div class="bars pjb">${barra("Apresentado", t[0], t[1])}${barra("Praticado em 3 dias ou mais", prat, t[1])}</div>${r.futuros.total ? `<p class="hint">Dos ${r.modulos} módulos novos simulados: ${pc(r.futuros.vistos, r.futuros.total)}% apresentados.</p>` : ""}
+    <div class="pjd"><h3>Com ${minH(J.sel)} por dia${extra}</h3>${J.sel === J.meta ? "" : `<p>Em relação à sua meta (${minH(J.meta)}): ${RELS.map(k => `<b>${sinal(d(k))}</b> de relevância ${TR[k]}`).join(", ")}.</p>`}
+    ${funil}${r.espera.total ? `<p class="hint">Do conteúdo que ainda espera a teoria: ${pc(r.espera.vistos, r.espera.total)}% seriam apresentados e ${pc(r.espera.praticados, r.espera.total)}% praticados em 3 dias ou mais.</p>` : ""}${r.futuros.total ? `<p class="hint">Dos ${r.modulos} módulos estimados, que ainda não estão no app: ${pc(r.futuros.vistos, r.futuros.total)}% apresentados. O tamanho real pode mudar esta conta.</p>` : ""}
     <p class="hint">${t[0] >= t[1] ? `Todos os ${t[1]} conhecimentos seriam apresentados.` : `Ficariam sem apresentação: ${RELS.filter(k => r.rel[k].total > r.rel[k].vistos).map(k => `${r.rel[k].total - r.rel[k].vistos} de relevância ${TR[k]}`).join(", ")}.`}</p>
-    <p class="hint">Ver uma vez não é aprender: a segunda barra mostra o que teria prática repetida, em dias diferentes.</p>${lem}
+    <p class="hint">Ver uma vez não é aprender: o que fixa é a prática repetida, em dias diferentes.</p>${lem}
     ${sobra >= 5 ? `<p class="hint">Em média, cerca de ${Math.round(sobra)} min por dia ficariam sem uso: não haveria mais nada pedindo prática.</p>` : ""}
     <details><summary>Por matéria (relevância alta e média)</summary><div class="bars pjb">${J.mats.map(m => { const x = r.mats.get(m.id); return barra(esc(m.nome), x.vistos, x.total); }).join("")}</div></details></div>
     ${!J.tempo ? "" : `<h3>Tempo por dia para cada nível</h3><table class="rep">${J.tempo.map(x => `<tr><td>${esc(x.n.nome)}</td><td class="n">${x.fora ? x.n.alvo === 1 ? `${pc(x.maximo, 1)}% com ${minH(PJ.META_MAX)}; 100% não alcançado` : `mais de ${minH(PJ.META_MAX)}` : `cerca de ${minH(x.minutos)}`}</td></tr>`).join("")}</table><p class="hint">Na prática, pode ser preciso uns 15 min a mais ou a menos.</p>`}
-    <h3>Cobertura do edital</h3><p>${ep == null ? "Ainda sem percentuais de incidência importados para estimar." : `Os temas que já têm módulo no app respondem por cerca de <b>${ep}%</b> das questões dessas matérias. Estudar mais tempo não muda este número: só módulos novos mudam.`}</p>
-    <details><summary>Por matéria</summary>${ed.map(x => `<p class="hint">${esc(x.nome)}: ${pc(x.pct, 100)}%</p>`).join("")}${semDado.length ? `<p class="hint">Sem levantamento por tema: ${esc(semDado.join(", "))}.</p>` : ""}${J.semNovo.length ? `<p class="hint">Ainda sem atividades do sistema novo: ${esc(J.semNovo.join(", "))}.</p>` : ""}</details>
+    <h3>Cobertura do edital</h3><p>${ep == null ? "Ainda sem percentuais de incidência importados para estimar." : `Os temas que já têm módulo no app respondem por cerca de <b>${ep}%</b> das questões dessas matérias${ee < ep ? `; os que você já estudou na teoria, por <b>${ee}%</b>` : ""}. Estudar mais tempo não muda este número: só módulos novos mudam.`}</p>${J.edital.some(x => x.treinavel < 1) ? `<p class="hint">Em ${esc(J.edital.filter(x => x.treinavel < 1).map(x => x.nome).join(", "))}, boa parte das questões depende de interpretação, uso ou cálculo: o app cobre só o que é memorizável, e o resto pede resolução de questões.</p>` : ""}
+    <details><summary>Por matéria</summary>${ed.map(x => `<p class="hint">${esc(x.nome)}: ${pc(x.pct, 100)}%${x.est < x.pct ? ` (estudado: ${pc(x.est, 100)}%)` : ""}</p>`).join("")}${semDado.length ? `<p class="hint">Sem levantamento por tema: ${esc(semDado.join(", "))}.</p>` : ""}${J.semNovo.length ? `<p class="hint">Ainda sem atividades do sistema novo: ${esc(J.semNovo.join(", "))}.</p>` : ""}</details>
     <p class="hint">Estimativa com ${J.form.dias} dias de estudo por semana e ${J.ds.respostas} respostas suas; cada percentual pode variar de 10 a 15 pontos. Fica melhor com o uso. Não é previsão de nota nem cobrança: o tempo de estudo é decisão sua.</p>`;
   out.querySelectorAll("[data-pj]").forEach(b => b.onclick = () => { if (J.dia !== today()) return conferirProjecao(H, true); J.sel = +b.dataset.pj; mostrar(H, alvo); });
 }

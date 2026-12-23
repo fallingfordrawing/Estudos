@@ -7,8 +7,10 @@ import { criarQuiz, FS_OPCOES } from "./quiz.js";
 import { viewInicio, montarPlano } from "./inicio.js";
 import { viewPlano, ajustesHTML, bindAjustes, diaDeISO } from "./planoui.js";
 import * as EU from "./estatui.js";
+import * as MO from "./modulos.js";
+import { viewModulos, cronogramaHTML, importarCronograma } from "./modulosui.js";
 
-export const APP_VERSION = "1.2.3";
+export const APP_VERSION = "1.2.4";
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const fmt = s => esc(s).replace(/\*\*(.+?)\*\*/g, "<mark>$1</mark>").replace(/\n/g, "<br>");
@@ -23,6 +25,8 @@ let ACTIVE = new Map();   // matéria -> Set de uids ativos
 const CARDS = new Map();  // matéria -> lista de cartões (carregada sob demanda)
 const PREF = new Map();
 const G2N = new Map();    // matéria -> nº de atividades da geração 2 (sistema novo)
+const MODN = new Map();   // "matéria:módulo" -> nº de atividades da geração 2 (1.2.4)
+const EST = new Map();    // "matéria:módulo" -> registro da teoria (store estudos)
 let route = { v: "home" };
 let SESSION = null;
 let pendentes = new Map(); // respostas que ainda não conseguiram ser gravadas
@@ -41,18 +45,24 @@ function derive(M) {
   return M;
 }
 async function loadAll() {
-  const [mats, prog, keys0, meta, g2] = await Promise.all([DB.getAll("materias"), DB.getAll("progresso"), DB.getAllKeys("lacunas"), DB.getAll("meta"), DB.getAllKeys("lacunas", "geracao", 2)]);
+  let [mats, prog, keys0, meta, g2] = await Promise.all([DB.getAll("materias"), DB.getAll("progresso"), DB.getAllKeys("lacunas"), DB.getAll("meta"), DB.getAll("lacunas", "geracao", 2)]);
   // 1.2.0-dev: as atividades da geração 2 (sistema novo) não entram nos mapas do sistema anterior; a resolução delas é do quiz.js (4.4)
-  G2N.clear(); g2.forEach(u => { const m = u.slice(0, u.indexOf(":")); G2N.set(m, (G2N.get(m) || 0) + 1); });
-  const G2 = new Set(g2); const keys = G2.size ? keys0.filter(u => !G2.has(u)) : keys0;
+  G2N.clear(); g2.forEach(l => G2N.set(l.materia, (G2N.get(l.materia) || 0) + 1));
+  const G2 = new Set(g2.map(l => l.uid)); const keys = G2.size ? keys0.filter(u => !G2.has(u)) : keys0;
   MATS.clear(); mats.sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR")).forEach(m => MATS.set(m.id, derive(m)));
   PR.clear(); prog.forEach(r => PR.set(r.uid, [r.s, r.p, r.due, r.ok, r.err]));
   for (const [u, v] of pendentes) PR.set(u, v);
   ACTIVE = new Map(); keys.forEach(u => { const m = u.slice(0, u.indexOf(":")); if (!ACTIVE.has(m)) ACTIVE.set(m, new Set()); ACTIVE.get(m).add(u); });
+  // 1.2.4: o que cada módulo tem e se a teoria já foi registrada; na primeira vez, confere os módulos anteriores à regra (nada é inventado nem apagado)
+  const modDe = l => { const M = MATS.get(l.materia), a = M && M._ass.get(l.assunto); return a ? a.modulo : null; };
+  MODN.clear(); for (const l of g2) if (SS.apresentavel(l)) { const m = modDe(l); if (m != null) MODN.set(l.materia + ":" + m, (MODN.get(l.materia + ":" + m) || 0) + 1); }
+  if (await MO.migrar(g2, modDe)) meta = await DB.getAll("meta");
+  g2 = null; await lerEstudos();
   PREF.clear(); meta.forEach(x => PREF.set(x.k, x.v));
   respostasDesdeBackup = PREF.get("respostasDesdeBackup") || 0;
   CARDS.clear();
 }
+async function lerEstudos() { const L = await DB.getAll("estudos"); EST.clear(); L.forEach(r => EST.set(r.k, r)); }
 async function cardsOf(m) {
   if (CARDS.has(m)) return CARDS.get(m);
   const M = MATS.get(m); const L = (await DB.getAll("lacunas", "materia", m)).filter(l => l.geracao !== 2);
@@ -343,6 +353,7 @@ async function viewManage(open) {
   ${sec("armaz", "Armazenamento e funcionamento offline", `<div id="armazOut"><p>Verificando…</p></div><div class="hrow"><button id="btPersist">Pedir armazenamento persistente</button></div>`)}
   ${sec("lacunas", "Importar lacunas (banco JSON)", `<p>Escolha um ou mais arquivos do banco (por exemplo <span class="mono">penal.json</span>). Você vê um resumo antes de confirmar. Pode importar de novo o mesmo arquivo: nada é duplicado.</p><div class="hrow"><button class="pri" id="btLac">Escolher arquivos do banco</button></div><div id="lacOut"></div>`)}
   ${sec("incid", "Incidência VUNESP dos módulos", `<p>Arquivo <span class="mono">tj-incidencia</span>: mostra, em cada módulo, o quanto o tema costuma cair na VUNESP. Só preenche esse dado nos módulos já importados; atividades, progresso e memória não são tocados. Importe depois dos bancos. Pode repetir sem problema.</p><div class="hrow"><button class="pri" id="btInc">Escolher arquivo de incidência</button></div><div id="incOut"></div>`)}
+  ${sec("crono", "Cronograma da teoria (opcional)", cronogramaHTML(H))}
   ${sec("hist", "Histórico de desempenho", `<p><b>Importar</b> históricos exportados dos artefatos antigos ou deste app (vários de uma vez). Progresso mais novo nunca é substituído por um mais antigo; quando não dá para saber qual vale, o app pergunta.</p><div class="hrow"><button class="pri" id="btHist">Escolher históricos</button></div><div id="histOut"></div>
     <p style="margin-top:14px"><b>Exportar</b> o histórico (só o progresso, sem as lacunas).</p><select id="selHist"><option value="">Todas as matérias</option>${opts}</select><div class="hrow"><button id="btHistEx">Preparar arquivo de histórico</button></div><div id="histExOut"></div>`)}
   ${sec("indice", "Índice das lacunas (para o Projeto do Claude)", `<p>Gera o <span class="mono">INDICE_LACUNAS.json</span> com o que existe hoje neste aparelho: matérias, módulos, assuntos, artigos, partes, contagens, próximos códigos livres e a lista resumida de cada lacuna (código, assunto, artigo, parte, tipo, resposta e frase). Serve para o Claude evitar lacunas repetidas sem abrir os bancos inteiros. Não contém seu progresso.</p><div class="hrow"><button class="pri" id="btIdx">Preparar índice</button></div><div id="idxOut"></div>`)}
@@ -363,6 +374,8 @@ async function viewManage(open) {
   $("btPersist").onclick = async () => { const r = navigator.storage && navigator.storage.persist ? await navigator.storage.persist().catch(() => false) : false; armazInfo(r); };
   $("btLac").onclick = () => pegarArquivos(true, fs => planLacunas(fs));
   $("btInc").onclick = () => pegarArquivos(true, fs => planInc(fs));
+  $("btCro").onclick = () => pegarArquivos(false, fs => { if (importarCronograma(H, fs[0], $("croOut"))) { const c = PREF.get(MO.CRONO); $("croSt").textContent = `Guardado: ${c.nome || "cronograma"} · ${plural(c.semanas.length, "semana", "semanas")}, ${plural(c.semanas.flat().length, "módulo", "módulos")}.`; } });
+  if ($("btCroX")) $("btCroX").onclick = () => { setPref(MO.CRONO, null); go({ v: "manage", open: "crono" }); };
   $("btHist").onclick = () => pegarArquivos(true, fs => planHist(fs));
   $("btHistEx").onclick = e => ocupado(e.target, async () => { const m = $("selHist").value; const o = await X.exportarHistorico(m || null); const nome = `historico-${m || "todas"}-${stamp()}.json`; oferecer($("histExOut"), nome, o, m ? null : () => marcarBackup(false)); });
   $("btBk").onclick = e => ocupado(e.target, async () => { const o = await X.criarBackup(APP_VERSION); oferecer($("bkOut"), `backup-estudos-tj-${stamp()}.json`, o, () => marcarBackup(true)); });
@@ -552,7 +565,12 @@ const H = {
   $, esc, fmt, MATS, PREF, G2N, FS: FS_OPCOES, get ACTIVE() { return ACTIVE; },
   go: r => go(r), banners: o => banners(o), bannerBackup: () => bannerBackup(), bindBanners: () => bindBanners(), setPref, aviso: h => aviso(h),
   limite: () => { const d = diaDeISO(PREF.get("pref:prova") || ""); return d == null ? null : d - 1; }, // véspera da prova
-  nMateriasG2: () => [...G2N.values()].filter(n => n > 0).length || 1,
+  MODN, EST, liberado: k => MO.liberado(EST.get(k), S.today()),
+  /** Matérias com pelo menos um módulo liberado: só elas entram em planos, sessões e recomendações. */
+  matsLiberadas: () => { const ok = new Set(); for (const k of MODN.keys()) if (H.liberado(k)) ok.add(k.slice(0, k.indexOf(":"))); return [...MATS.values()].filter(M => ok.has(M.id)); },
+  nMateriasG2: () => H.matsLiberadas().length || 1,
+  /** Registra (ou retira) a teoria e ajusta a sessão aberta. O plano do dia se refaz sozinho (a assinatura muda). */
+  teoria: async (ks, v) => { await MO.registrar(ks, v); await lerEstudos(); await SS.ajustarSessao(l => { const M = MATS.get(l.materia), a = M && M._ass.get(l.assunto); return a ? a.modulo : null; }, H.liberado, ks); },
   respostaGravada: () => { respostasDesdeBackup++; DB.setMeta("respostasDesdeBackup", respostasDesdeBackup).catch(() => {}); },
   sair: () => go({ v: "home" }), sessaoEncerrada: () => {}, planoHoje: async () => { const p = await montarPlano(H); return p && p.hoje; },
   iniciarSessao: cfg => { const g = SS.registrarInicio(PREF.get(SS.CHAVE_DIA), cfg, S.today()); if (g) setPref(SS.CHAVE_DIA, g); return QZ.iniciar(cfg); }, retomarSessao: snap => QZ.retomarSessao(snap)
@@ -567,7 +585,8 @@ async function go(r) {
   route = r; window.scrollTo(0, 0);
   document.querySelectorAll(".tabs button").forEach(b => b.classList.toggle("on", b.dataset.v === (r.v === "mat" || r.v === "multi" ? "home" : r.v)));
   try {
-    if (r.v === "home") await viewHome(); else if (r.v === "plano") { SESSION = null; setTop("Plano", false); await viewPlano(H); try { await EU.planoCobertura(H); } catch (e) {} } else if (r.v === "mat") await viewMateria(r.m); else if (r.v === "multi") await viewMulti(r.ids, r.modo);
+    if (r.v === "home") await viewHome(); else if (r.v === "plano") { SESSION = null; setTop("Plano", false); await viewPlano(H, r.abrir); try { await EU.planoCobertura(H); } catch (e) {} } else if (r.v === "mat") await viewMateria(r.m); else if (r.v === "multi") await viewMulti(r.ids, r.modo);
+    else if (r.v === "modulos") { SESSION = null; setTop("Módulos", false); await viewModulos(H, r); }
     else if (r.v === "stats") await viewStats(); else if (r.v === "manage") await viewManage(r.open);
   } catch (e) { $("view").innerHTML = `<div class="banner err"><b>Erro ao abrir esta tela.</b>${esc(e && e.message || e)}</div>`; console.error(e); }
   if (route === r) window.scrollTo(0, 0);
@@ -609,4 +628,4 @@ async function boot() {
   if (MATS.size) pedirPersist();
 }
 boot();
-window.__TJ = { DB, X, S, SS, QZ, H, G2N, loadAll, go, PR, MATS, version: APP_VERSION, get sess() { return SESSION; }, get route() { return route; } }; // usado pelos testes automáticos
+window.__TJ = { DB, X, S, SS, QZ, H, G2N, MO, loadAll, go, PR, MATS, version: APP_VERSION, get sess() { return SESSION; }, get route() { return route; } }; // usado pelos testes automáticos

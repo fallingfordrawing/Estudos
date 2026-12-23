@@ -4,6 +4,7 @@ import * as M from "./memoria.js";
 import * as P from "./plano.js";
 import * as DB from "./db.js";
 import { hash, today } from "./srs.js";
+import { liberado } from "./modulos.js";
 import { listaFixa, apresentavel, ordemGarantida } from "./data.js";
 export { apresentavel };
 
@@ -69,24 +70,40 @@ export async function carregarBase(materia, o = {}) {
     DB.getAll("memoria", "materia", materia),
     o.resp ? Promise.resolve(o.resp.filter(r => r.t >= desde)) : DB.getAll("respostas", "t", IDBKeyRange.lowerBound(desde)), // o.resp: linhas já lidas (evita reler o log inteiro por matéria)
     DB.getAll("estudos", "materia", materia)]);
-  return { materia, dia, lacs, mem: new Map(mem.map(r => [r.k, r])), resp: resp.filter(r => r.u && materiaDe(r.u) === materia), teoria: new Map(est.map(r => [r.k, r.teoria == null ? null : r.teoria])) };
+  // 1.2.4: lib = módulos liberados pela teoria; paus = teoria retirada pela pessoa (nada do módulo aparece até registrar de novo)
+  return { materia, dia, lacs, mem: new Map(mem.map(r => [r.k, r])), resp: resp.filter(r => r.u && materiaDe(r.u) === materia), teoria: new Map(est.map(r => [r.k, r.teoria == null || r.teoria > dia ? null : r.teoria])),
+    lib: new Set(est.filter(r => liberado(r, dia)).map(r => r.k)), paus: new Set(est.filter(r => r.situacao === "aguarda").map(r => r.k)) };
 }
 const eRev = r => r.md === "rev" || r.md === "nova";
 
+/** 1.2.4: módulo que ainda espera a teoria fica fora de tudo. Um conhecimento já aprendido que uma correção levou para um módulo sem registro continua em revisão (não some em silêncio). */
+export const foraDaTeoria = (base, mod, k) => !!base.lib && mod != null && !base.lib.has(base.materia + ":" + mod) && (base.paus.has(base.materia + ":" + mod) || !base.mem.has(k));
+/** Peso do tema por conhecimento, relativo à média da matéria (1 = média): Map módulo → valor. Conta TODOS os conhecimentos do app, liberados ou não, para o tamanho do módulo não distorcer. */
+const DENS = new WeakMap();
+export function densidades(base, o) {
+  if (!o.incDe || !o.modDe) return new Map(); let g = DENS.get(base.lacs); if (g && g.f === o.incDe) return g.d;
+  const nM = new Map(), ja = new Set(), T = new Map(), de = new Map(); let sp = 0, sn = 0;
+  for (const l of base.lacs) { const k = M.chave(base.materia, l); if (ja.has(k)) continue; ja.add(k); const m = o.modDe(l); nM.set(m, (nM.get(m) || 0) + 1); }
+  for (const [m, n] of nM) for (const t of ((o.incDe(m) || {}).temas) || []) if (typeof t.pct === "number") { let x = T.get(t.rotulo); if (!x) T.set(t.rotulo, x = { p: t.pct, n: 0, ms: new Set() }); if (!x.ms.has(m)) { x.ms.add(m); x.n += n; } }
+  for (const t of T.values()) { sp += t.p; for (const m of t.ms) de.set(m, (de.get(m) || 0) + t.p / t.n); }
+  for (const m of de.keys()) sn += nM.get(m);
+  for (const [m, v] of de) de.set(m, v / (sp / sn));
+  DENS.set(base.lacs, { f: o.incDe, d: de }); return de;
+}
 const tamDe = (base, l) => { const c = base.tam || (base.tam = new Map()); let t = c.get(l.uid); if (t === undefined) c.set(l.uid, t = (l.enunciado || "").length + (l.resposta || "").length + (l.opcoes || []).join("").length); return t; };
 /** o: {minutos, minutosBloco, limite, modulos:Set|null, modDe(l), incDe(mod), nMaterias, diasSemana, params}. Tudo é relativo a base.dia (hoje ou um dia da projeção). */
 export function montarCtx(base, o) {
-  const { materia, dia } = base, jur = JURIDICAS.includes(materia), porK = new Map(), tamU = new Map(), ULT = new Map();
+  const { materia, dia } = base, jur = JURIDICAS.includes(materia), porK = new Map(), tamU = new Map(), ULT = new Map(), DN = densidades(base, o);
   for (const r of base.resp) if (r.d != null && (ULT.get(r.u) ?? -1e9) < r.d) ULT.set(r.u, r.d);
   for (const l of base.lacs) {
     const mod = o.modDe ? o.modDe(l) : null;
     if (o.modulos && !o.modulos.has(mod)) continue;
-    const k = M.chave(materia, l), tam = tamDe(base, l);
+    const k = M.chave(materia, l); if (foraDaTeoria(base, mod, k)) continue; const tam = tamDe(base, l);
     tamU.set(l.uid, tam);
     let n = porK.get(k);
     if (!n) {
       const inc = (o.incDe && o.incDe(mod)) || {};
-      n = { k, rel: l.relevancia, inc: inc.nivel, incNat: inc.natureza, mod, ordem: l.ordem ?? 0, teoria: base.teoria.get(materia + ":" + mod) ?? null, est: base.mem.get(k) || null, ultDia: null, dias7: 0, tam: 0, versoes: [], atu: materia === "atu", _v: 0 };
+      n = { k, rel: l.relevancia, inc: inc.nivel, incNat: inc.natureza, dens: DN.get(mod) ?? null, mod, ordem: l.ordem ?? 0, teoria: base.teoria.get(materia + ":" + mod) ?? null, est: base.mem.get(k) || null, ultDia: null, dias7: 0, tam: 0, versoes: [], atu: materia === "atu", _v: 0 };
       porK.set(k, n);
     }
     if (!n.rel && l.relevancia) n.rel = l.relevancia;
@@ -96,10 +113,10 @@ export function montarCtx(base, o) {
   const nucleos = [...porK.values()];
   for (const n of nucleos) { n.tam = Math.round(n.tam / n._v); delete n._v; n.ultDia = n.est ? n.est.ultima : null; } // só respostas que alteram a memória contam (treino livre e repescagem não)
   const tams = nucleos.map(n => n.tam).sort((a, b) => a - b), tamRef = tams[tams.length >> 1] || 350;
-  const d7 = new Map(), diasEstudo = new Set(), nov = { alta: 0, media: 0 }, uso = { rec: 0, man: 0, dif: 0 }; let novasHoje = 0;
+  const d7 = new Map(), diasEstudo = new Set(), nov = { alta: 0, media: 0 }, uso = { rec: 0, man: 0, dif: 0 }; let novasHoje = 0, novasHojeRec = 0; // Rec: da teoria recente; as demais são de conteúdo antigo nunca visto
   for (const r of base.resp) {
     if (!eRev(r) || r.d > dia) continue;
-    if (r.md === "nova" && r.d === dia) novasHoje++;
+    if (r.md === "nova" && r.d === dia) { novasHoje++; if (r.pl === "rec") novasHojeRec++; }
     diasEstudo.add(r.d);
     if (r.d > dia - 7) {
       if (!d7.has(r.k)) d7.set(r.k, new Set()); d7.get(r.k).add(r.d);
@@ -113,7 +130,7 @@ export function montarCtx(base, o) {
   const dias = [...diasEstudo], jan = dias.length ? Math.min(JANELA, dia - Math.min(...dias) + 1) : 0;
   const f = jan ? dias.filter(d => d > dia - jan).length * 7 / jan : 0, nMat = Math.max(o.nMaterias || 1, 1);
   const sessoesSemana = dias.length >= 6 ? Math.max(f, 0.5) : Math.max(0.5, (o.diasSemana || 6) * Math.min(4, nMat) / nMat);
-  return { dia, novasSemana: nov, novasHoje, novasBloco: o.novasBloco || 0, minutos: o.minutos, minutosBloco: o.minutosBloco, segResp, segMedio, sessoesSemana, limite: o.limite ?? null, usoSemana: uso, params: Object.assign({}, o.params || {}, { tamRef }), nucleos };
+  return { dia, novasSemana: nov, novasHoje, novasHojeRec, novasBloco: o.novasBloco || 0, minutos: o.minutos, minutosBloco: o.minutosBloco, segResp, segMedio, sessoesSemana, limite: o.limite ?? null, usoSemana: uso, params: Object.assign({}, o.params || {}, { tamRef }), nucleos };
 }
 export function planejar(base, o) { const ctx = montarCtx(base, o); return { ctx, plano: P.planejarSessao(ctx) }; }
 const primeiraVersao = n => n.versoes.slice().sort((a, b) => (a.ultDia ?? -1e9) - (b.ultDia ?? -1e9) || a.ordem - b.ordem)[0].u;
@@ -156,6 +173,19 @@ export async function encerrarSeDivergente(ids) {
   if (!s.blocos.some(b => !b.fim && !ids.includes(b.materia))) return false;
   await apagarSessao(); return true;
 }
+/** 1.2.4: a teoria de `ks` mudou. Blocos por tempo, quantidade ou sequência se replanejam (o tempo já usado e as respostas ficam);
+ *  filas de treino livre perdem só o que deixou de estar liberado; a questão aberta sai apenas se o módulo dela foi retirado e ela ainda não foi respondida. */
+export async function ajustarSessao(modDe, lib, ks) {
+  const s = await lerSessao(); if (!s || !Array.isArray(s.blocos)) return false;
+  const mats = new Set(ks.map(materiaDe)), us = [...new Set(s.blocos.filter(b => b.materia === "*").flatMap(b => b.fila.map(i => i.u)).concat(s.atual ? [s.atual.u] : []))].filter(u => mats.has(materiaDe(u)));
+  const L = us.length ? await DB.getMany("lacunas", us) : [], fora = new Set(us.filter((u, i) => { const m = L[i] && modDe(L[i]); return m != null && !lib(materiaDe(u) + ":" + m); }));
+  for (const b of s.blocos) {
+    if (b.materia === "*") b.fila = b.fila.filter(i => !fora.has(i.u));
+    else if (mats.has(b.materia) && !b.fim) { b.fila = []; b.planejado = false; }
+  }
+  if (s.atual && s.atual.fase === "q" && fora.has(s.atual.u)) s.atual = null;
+  await salvarSessao(s); return true;
+}
 export const sessaoValida = (s, agora, dia) => !!s && s.v === 1 && agora - s.atualizada < EXPIRA_MS && s.dia === dia && Array.isArray(s.blocos);
 export function proximoBloco(s) {
   const n = s.blocos.length;
@@ -163,9 +193,10 @@ export function proximoBloco(s) {
   return -1;
 }
 export const modoDoItem = (s, it) => s.modo === "livre" || s.modo === "repescagem" ? s.modo : it.tipo === "nova" ? "nova" : "rev";
+export const REPLANEJA = 5;
 /** Depois de cada resposta: replanejar a cada 5 respostas ou quando o ritmo real divergir mais de 25% do tempo típico. */
 export function precisaReplanejar(b) {
-  if (b.desdePlano >= 5) return true;
+  if (b.desdePlano >= REPLANEJA) return true;
   if (b.desdePlano >= 2 && b.segRef) { const med = b.tempoDesdePlano / b.desdePlano / 1000; return Math.abs(med / b.segRef - 1) > 0.25; }
   return false;
 }
@@ -390,9 +421,9 @@ const faltaDe = (min, alvo) => Math.max(5, Math.round(alvo - min));
 const TEM = { min: 0, n: 0, livres: 0 };
 
 /** Questões da prova que o conteúdo já disponível costuma render: questões da matéria × soma dos percentuais dos temas cobertos (cada tema conta uma vez).
-    Módulo sem percentual vale a média dos que têm; matéria sem nenhum percentual vale todas as suas questões. */
+    Módulo sem percentual vale a média dos que têm; matéria sem nenhum percentual vale todas as suas questões ao alcance do app (P.TREINAVEL). */
 export function valorProva(c, ctx) {
-  const q = P.QUESTOES_PROVA[c.m.id] ?? P.QUESTOES_PADRAO, temas = new Map(), com = new Map(); let n = 0;
+  const q = P.questoesApp(c.m.id), temas = new Map(), com = new Map(); let n = 0;
   for (const x of ctx.nucleos) {
     if (!com.has(x.mod)) { const inc = c.o.incDe && c.o.incDe(x.mod), ts = ((inc && inc.temas) || []).filter(t => typeof t.pct === "number"); com.set(x.mod, ts.length > 0); ts.forEach(t => temas.set(t.rotulo, t.pct)); }
     if (com.get(x.mod)) n++;
@@ -402,7 +433,7 @@ export function valorProva(c, ctx) {
 }
 /** Tempo dos últimos 14 dias (antes de `dia`) de cada matéria ÷ a sua fatia das questões da prova: 1 = proporcional. Com pouco histórico, fica perto de 1. */
 export function fatiaTempo(cen, mats, dia, virt) {
-  const tm = new Map(), q = id => P.QUESTOES_PROVA[id] ?? P.QUESTOES_PADRAO, PREVIO = 120 * 60000; let T = 0, Q = 0;
+  const tm = new Map(), q = P.questoesApp, PREVIO = 120 * 60000; let T = 0, Q = 0;
   for (const m of mats) if (cen.has(m.id)) {
     let t = 0; for (const r of ((virt && virt.get(m.id)) || cen.get(m.id).base).resp) if (eRev(r) && r.d < dia && r.d >= dia - 14) t += (r.ms || 0) + (r.msc || 0);
     tm.set(m.id, t); T += t; Q += q(m.id);

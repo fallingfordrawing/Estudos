@@ -19,7 +19,9 @@ export const PADRAO = Object.freeze({
   fracFolga: 1.0,                                      // sessão que acabaria cedo: novas extras até 100% da capacidade prevista
   pisoNovasRecentes: 0.35,                             // reserva flexível às novas da semana (sobra redistribuída)
   fracCobertura: 0.3,                                  // parte das novas reservada a núcleos antigos nunca vistos
-  pisoCobertura: 0.08,                                 // 1.2.2: ~8% do bloco para núcleos antigos nunca vistos, mesmo com muita revisão acumulada
+  pisoCobertura: 0.15,                                 // 1.2.4: ~15% do bloco para núcleos antigos nunca vistos, além das novas da semana (era 8%, e as da semana o ocupavam inteiro)
+  expDens: 0.5, limDens: [0.5, 2],                     // 1.2.4: peso do tema por conhecimento (percentual do tema ÷ nº de conhecimentos que o cobrem), suavizado
+  fimAltaAntes: 7,                                     // 1.2.4: relevância alta nunca apresentada, de teoria mais antiga, entra até 7 dias antes (as demais param nos 14)
   fimNovasAntes: 14, pNova: 0.3, adiantarDias: 2, adiantarFracao: 0.66, tamRef: 0, // 1.2.2: só adianta revisão que já cumpriu ~2/3 do intervalo
   fracNovasMedia: 0.2,                                 // parte das novas reservada à relevância média (aprovado: 20%), medida na semana
   novasFolgaReta: true,                                // reta final: sobra de tempo também para novas de relevância alta (aprovado)
@@ -36,7 +38,10 @@ export function periodo(dia, limite) {
   const d = limite - dia;
   return d < 7 ? "d7" : d < 30 ? "d30" : "normal";
 }
-const pesoInc = (n, P) => {
+// 1.2.4: `dens` (sessao.densidades) compara, na mesma matéria, quanto cada conhecimento "rende" na prova: um tema de 10% com 20 conhecimentos vale mais por questão que um de 10% com 100.
+// Sem percentual (Português, Atualidades, tema sem levantamento), vale o nível, como antes.
+export const pesoInc = (n, P) => {
+  if (n.dens != null) return Math.min(P.limDens[1], Math.max(P.limDens[0], Math.pow(n.dens, P.expDens)));
   const w = n.inc ? P.pesoInc[n.inc] ?? 1 : 1;
   return n.incNat === "inferencia" ? 1 + (w - 1) / 2 : w;
 };
@@ -90,19 +95,23 @@ export function perfilNova(ret, P = PADRAO, espera = 0) {
 }
 // Respostas esperadas por semana dos núcleos já vistos (caminho de acertos + custo médio dos erros)
 // espera: dias médios entre o vencimento e a próxima sessão da matéria (matérias escolhidas poucas vezes por semana revisam com atraso)
+const CARGA = new WeakMap();
 export function previsaoCarga(nucleos, dia, P = PADRAO, semanas = P.semanasPrevisao, espera = 0) {
   const out = new Array(semanas).fill(0), H = semanas * 7;
   for (const n of nucleos) {
     let est = n.est; if (!est) continue;
-    const ret = retencaoDe(n, P);
+    const ret = retencaoDe(n, P), chave = `${dia}|${semanas}|${espera}|${ret}`, g = CARGA.get(est); // a conta de cada memória só se refaz quando ela muda (replanejamento e projeção)
+    if (g && g.chave === chave) { for (let i = 0; i < semanas; i++) out[i] += g.v[i]; continue; }
+    const v = new Array(semanas).fill(0), est0 = est;
     let d = Math.max(est.prox + espera, dia), passos = 0;
     while (d < dia + H && passos++ < 8) {
       const w = Math.floor((d - dia) / 7);
-      out[w] += 1;
+      v[w] += 1;
       const pf = 1 - M.rNoDia(est, d);
-      out[w] += pf * 0.4; if (w + 1 < semanas) out[w + 1] += pf * 0.3; // reaprendizagem depois de um erro
+      v[w] += pf * 0.4; if (w + 1 < semanas) v[w + 1] += pf * 0.3; // reaprendizagem depois de um erro
       est = M.responder(est, 3, d, { ret }); d = est.prox + espera;
     }
+    CARGA.set(est0, { chave, v }); for (let i = 0; i < semanas; i++) out[i] += v[i];
   }
   return out;
 }
@@ -171,7 +180,7 @@ export function planejarSessao(ctx) {
     if (!n.est) {
       if (consolidacao) continue;
       if (recente(n, dia, P)) { if (!fimNovas || rel !== "baixa" || n.atu) c.novRec.push({ n, pr }); }
-      else if (!fimNovas) c.novCob.push({ n, pr });
+      else if (!fimNovas || (rel === "alta" && dia <= limite - P.fimAltaAntes)) c.novCob.push({ n, pr });
       continue;
     }
     if (dia < n.est.prox) {
@@ -188,8 +197,10 @@ export function planejarSessao(ctx) {
   }
   const porPr = (a, b) => b.pr - a.pr || rank(a.n.rel) - rank(b.n.rel) || M.rNoDia(a.n.est, dia) - M.rNoDia(b.n.est, dia)
     || (a.n.ultDia ?? -1e9) - (b.n.ultDia ?? -1e9) || (a.n.ordem ?? 0) - (b.n.ordem ?? 0) || (a.n.k < b.n.k ? -1 : 1);
-  // novas (decisão C): relevância → teoria mais recente → ordem pedagógica
-  const porNova = (a, b) => rank(a.n.rel) - rank(b.n.rel) || (b.n.teoria ?? -1e9) - (a.n.teoria ?? -1e9) || (a.n.ordem ?? 0) - (b.n.ordem ?? 0) || (a.n.k < b.n.k ? -1 : 1);
+  // novas (decisão C): relevância → peso do tema por conhecimento (1.2.4) → teoria mais recente → ordem pedagógica
+  for (const l of [c.novRec, c.novCob]) for (const x of l) { x.rk = rank(x.n.rel); x.pi = pesoInc(x.n, P); }
+  const chN = x => x.rk ?? rank(x.n.rel), piN = x => x.pi ?? pesoInc(x.n, P);
+  const porNova = (a, b) => chN(a) - chN(b) || piN(b) - piN(a) || (b.n.teoria ?? -1e9) - (a.n.teoria ?? -1e9) || (a.n.ordem ?? 0) - (b.n.ordem ?? 0) || (a.n.k < b.n.k ? -1 : 1);
   for (const l of ["rec", "man", "dif", "gar", "adi"]) { c[l].sort(porPr); for (const x of c[l]) x.pool = l; }
   for (const x of c.novRec) x.pool = "rec"; for (const x of c.novCob) x.pool = "man";
   c.novRec.sort(porNova); c.novCob = porModulo(c.novCob.sort(porNova), ativos, P);
@@ -201,9 +212,11 @@ export function planejarSessao(ctx) {
   let nCob = Math.min(c.novCob.length, Math.ceil(porta.novasSessao * P.fracCobertura));
   let nRec = Math.min(c.novRec.length, porta.novasSessao - nCob);
   nCob = Math.min(c.novCob.length, porta.novasSessao - nRec);
-  const piso = Math.max(0, Math.min(Math.floor(P.pisoNovasRecentes * B / seg), Math.floor(P.pisoNovasRecentes * (ctx.minutosBloco || ctx.minutos) * 60 / seg) - (ctx.novasHoje || 0)));
+  // 1.2.4: cada piso desconta só as novas do próprio tipo já vistas hoje. Antes, a cada replanejamento da sessão (5 respostas) as da semana gastavam a parte do conteúdo antigo
+  const hojeRec = ctx.novasHojeRec ?? ctx.novasHoje ?? 0, hojeCob = ctx.novasHojeRec == null ? hojeRec : (ctx.novasHoje || 0) - ctx.novasHojeRec;
+  const piso = Math.max(0, Math.min(Math.floor(P.pisoNovasRecentes * B / seg), Math.floor(P.pisoNovasRecentes * (ctx.minutosBloco || ctx.minutos) * 60 / seg) - hojeRec));
   nRec = Math.max(nRec, Math.min(piso, c.novRec.length));
-  const pisoCob = Math.min(c.novCob.length, Math.max(0, Math.min(Math.round(P.pisoCobertura * B / seg), Math.round(P.pisoCobertura * (ctx.minutosBloco || ctx.minutos) * 60 / seg) - (ctx.novasHoje || 0)) - nRec));
+  const pisoCob = Math.min(c.novCob.length, Math.max(0, Math.min(Math.round(P.pisoCobertura * B / seg), Math.round(P.pisoCobertura * (ctx.minutosBloco || ctx.minutos) * 60 / seg) - hojeCob)));
   nCob = Math.max(nCob, pisoCob);
   const maxNovas = Math.max(0, Math.ceil(P.novasMaxBloco * Math.max(ctx.minutosBloco || ctx.minutos, 5) / 15) - (ctx.novasBloco || 0));
   const escolhidos = [], usados = new Set(); let t = 0;
@@ -282,9 +295,15 @@ export function estimarCobertura(ctx) {
    Aqui cada critério vai de 0 a 1, medido em TEMPO de estudo, e tem peso máximo próprio: nenhum domina os demais. Não muda memória, agenda nem o que entra na sessão. */
 export const PESOS_MATERIA = Object.freeze({ revisao: 0.3, prova: 0.3, volta: 0.2, dificuldade: 0.15, recente: 0.05 });
 export const REF_MATERIA = Object.freeze({ risco: 0.3, volta: 7, provaRef: 2.8e-4, fatiaLivre: 1.5, fragilMin: 8 });
+// 1.2.4: Matemática e Raciocínio Lógico entram com as questões da prova de 2025.
 // Questões por matéria na última prova (2025), confirmadas pela previsão do professor (MAPEAMENTO_VUNESP §1). Matéria fora da lista: peso neutro.
-export const QUESTOES_PROVA = Object.freeze({ lp: 16, info: 9, adm: 6, pp: 5, pc: 5, dc: 5, ncgj: 5, penal: 4, atu: 2.5 }); // Atualidades: 2 a 3 das 4 (o resto é Estatuto da PCD)
+export const QUESTOES_PROVA = Object.freeze({ lp: 16, info: 9, adm: 6, pp: 5, pc: 5, dc: 5, ncgj: 5, penal: 4, atu: 2.5, mat: 4, rl: 7 }); // Atualidades: 2 a 3 das 4 (o resto é Estatuto da PCD)
 export const QUESTOES_PADRAO = 5;
+// Parte das questões que a memorização consegue decidir. Português: 147 das 306 questões do banco tratam de tópico gramatical identificável (≈ 0,5; o resto é interpretação e uso).
+// Matemática e Raciocínio Lógico: sem medida ainda; 0,3 é HIPÓTESE declarada (fórmulas, propriedades e reconhecimento; o cálculo é treinado fora do app). As demais: 1.
+export const TREINAVEL = Object.freeze({ lp: 0.5, mat: 0.3, rl: 0.3 });
+/** Questões da prova ao alcance do app nesta matéria. */
+export const questoesApp = id => (QUESTOES_PROVA[id] ?? QUESTOES_PADRAO) * (TREINAVEL[id] ?? 1);
 /** o: {valor: questões da prova que o conteúdo rende (SS.valorProva), fatia: tempo recente ÷ fatia da prova (fatiaTempo), ultima: dia da última prática ou null, minutos: bloco}. Devolve {score, partes, n}. */
 export function avaliarMateria(ctx, o = {}) {
   const P = { ...PADRAO, ...(ctx.params || {}) }, R = REF_MATERIA, { dia } = ctx, B = (o.minutos || 15) * 60, seg = ctx.segMedio || ctx.segResp;
