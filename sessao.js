@@ -11,7 +11,7 @@ export { apresentavel };
 export const CHAVE = "sessao:atual";
 export const EXPIRA_MS = 12 * 3600 * 1000;   // sessão aberta há mais de 12 h é encerrada sem prejuízo
 export const JANELA = 28;                    // dias de respostas lidos: cobre 7 dias (limites e cotas), 28 dias (frequência e tempo)
-export const JURIDICAS = ["ncgj", "penal", "pp", "adm", "pc", "dc"];
+export const JURIDICAS = ["ncgj", "penal", "pp", "adm", "pc", "dc", "pcd"];
 const CAP_AMOSTRA = 10000;                   // um intervalo sem eventos nunca soma mais de 10 s de uma vez
 export const PADRAO_MIN = 15, PADRAO_META = 60;
 
