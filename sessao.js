@@ -4,9 +4,9 @@ import * as M from "./memoria.js";
 import * as P from "./plano.js";
 import * as DB from "./db.js";
 import { hash, today } from "./srs.js";
-import { liberado } from "./modulos.js";
-import { listaFixa, apresentavel, ordemGarantida } from "./data.js";
-export { apresentavel };
+import { liberado, materiaDe } from "./modulos.js";
+import { listaFixa, apresentavel, ordemGarantida, altId, PLANO_DIA } from "./data.js";
+export { apresentavel, altId, materiaDe };
 
 export const CHAVE = "sessao:atual";
 export const EXPIRA_MS = 12 * 3600 * 1000;   // sessão aberta há mais de 12 h é encerrada sem prejuízo
@@ -14,10 +14,15 @@ export const JANELA = 28;                    // dias de respostas lidos: cobre 7
 export const JURIDICAS = ["ncgj", "penal", "pp", "adm", "pc", "dc", "pcd"];
 const CAP_AMOSTRA = 10000;                   // um intervalo sem eventos nunca soma mais de 10 s de uma vez
 export const PADRAO_MIN = 15, PADRAO_META = 60;
+/** Número digitado ou guardado: inteiro entre min e max; fora disso, o padrão. */
+export const num = (v, min, max, padrao) => { const n = Math.round(Number(v)); return Number.isFinite(n) && n >= min && n <= max ? n : padrao; };
+export const minutosOk = v => num(v, 5, 180, PADRAO_MIN), metaOk = v => num(v, 10, 600, PADRAO_META);
+/** Preferências da pessoa: bloco padrão de cada matéria e meta do dia, em minutos. */
+export const minutosDe = PREF => id => minutosOk(PREF.get("pref:min:" + id)), metaDe = PREF => metaOk(PREF.get("pref:meta"));
 
 /* ---------- utilidades ---------- */
+export const plural = (n, a, b) => `${n} ${n === 1 ? a : b}`;
 const h32 = s => { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; };
-export const altId = t => hash(String(t || "").replace(/\s+/g, " ").trim());
 export function rng(semente) {
   let a = h32(String(semente));
   return () => { a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
@@ -28,7 +33,6 @@ export function embaralharDet(arr, semente) {
   return a;
 }
 export const inicioDoDiaMs = dia => dia * 86400000 + new Date(dia * 86400000 + 43200000).getTimezoneOffset() * 60000;
-export const materiaDe = u => u.slice(0, u.indexOf(":"));
 
 /**
  * Alternativas de uma atividade da geração 2 (resposta + 4 erradas).
@@ -62,7 +66,9 @@ export const restanteMs = (s, bi) => { const b = s.blocos[bi]; return b && b.orc
 export const fmtTempo = ms => { const t = Math.max(0, Math.round(ms / 1000)); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`; };
 
 /* ---------- contexto do planejador (idêntico ao do simulador da 4.3) ---------- */
-const REL = ["alta", "media", "baixa"];
+/** Módulo de uma atividade (null se o assunto não existir) e as opções do planejador: as MESMAS na prévia (Início, Plano) e na sessão. */
+export const moduloDe = (Mt, l) => { const a = Mt && Mt._ass.get(l.assunto); return a ? a.modulo : null; };
+export const opcoesDe = (Mt, limite, nMaterias) => ({ modulos: null, modDe: l => moduloDe(Mt, l), incDe: id => { const x = Mt._mods.get(id); return x && x.incidencia; }, limite, nMaterias });
 export async function carregarBase(materia, o = {}) {
   const dia = o.dia ?? today(), desde = Date.now() - JANELA * 86400000;
   const [lacs, mem, resp, est] = await Promise.all([
@@ -74,7 +80,7 @@ export async function carregarBase(materia, o = {}) {
   return { materia, dia, lacs, mem: new Map(mem.map(r => [r.k, r])), resp: resp.filter(r => r.u && materiaDe(r.u) === materia), teoria: new Map(est.map(r => [r.k, r.teoria == null || r.teoria > dia ? null : r.teoria])),
     lib: new Set(est.filter(r => liberado(r, dia)).map(r => r.k)), paus: new Set(est.filter(r => r.situacao === "aguarda").map(r => r.k)) };
 }
-const eRev = r => r.md === "rev" || r.md === "nova";
+const eRev = r => M.regular(r.md);
 
 /** 1.2.4: módulo que ainda espera a teoria fica fora de tudo. Um conhecimento já aprendido que uma correção levou para um módulo sem registro continua em revisão (não some em silêncio). */
 export const foraDaTeoria = (base, mod, k) => !!base.lib && mod != null && !base.lib.has(base.materia + ":" + mod) && (base.paus.has(base.materia + ":" + mod) || !base.mem.has(k));
@@ -91,6 +97,16 @@ export function densidades(base, o) {
   DENS.set(base.lacs, { f: o.incDe, d: de }); return de;
 }
 const tamDe = (base, l) => { const c = base.tam || (base.tam = new Map()); let t = c.get(l.uid); if (t === undefined) c.set(l.uid, t = (l.enunciado || "").length + (l.resposta || "").length + (l.opcoes || []).join("").length); return t; };
+/** Contadores da semana. Garantia e adiantamento usam o tempo da manutenção; as novas de relevância baixa não têm cota. */
+const somarUso = (uso, pool, seg) => { const p = pool === "gar" || pool === "adi" ? "man" : pool; if (uso[p] != null) uso[p] += seg; };
+const somarNova = (nov, n) => { const rel = P.relDe(n); if (nov[rel] != null) nov[rel]++; };
+/** Atualiza o contexto com uma resposta prevista (projeção), como se montarCtx tivesse lido essa resposta. it: item do plano; est: memória depois dela; seg: tempo gasto. */
+export function responderNoCtx(ctx, n, it, est, seg) {
+  if (!n.est || n.est.ultima !== ctx.dia) n.dias7++;
+  n.est = est; n.ultDia = ctx.dia; const v = n.versoes.find(x => x.u === it.u); if (v) v.ultDia = ctx.dia;
+  somarUso(ctx.usoSemana, it.pool, seg);
+  if (it.tipo === "nova") { ctx.novasHoje++; if (it.pool === "rec") ctx.novasHojeRec++; somarNova(ctx.novasSemana, n); }
+}
 /** o: {minutos, minutosBloco, limite, modulos:Set|null, modDe(l), incDe(mod), nMaterias, diasSemana, params}. Tudo é relativo a base.dia (hoje ou um dia da projeção). */
 export function montarCtx(base, o) {
   const { materia, dia } = base, jur = JURIDICAS.includes(materia), porK = new Map(), tamU = new Map(), ULT = new Map(), DN = densidades(base, o);
@@ -120,12 +136,12 @@ export function montarCtx(base, o) {
     diasEstudo.add(r.d);
     if (r.d > dia - 7) {
       if (!d7.has(r.k)) d7.set(r.k, new Set()); d7.get(r.k).add(r.d);
-      const pp = r.pl === "gar" || r.pl === "adi" ? "man" : r.pl; if (uso[pp] != null) uso[pp] += ((r.ms || 0) + (r.msc || 0)) / 1000;
-      if (r.md === "nova") { const n = porK.get(r.k); if (n) { const rel = REL.includes(n.rel) ? n.rel : "media"; if (nov[rel] != null) nov[rel]++; } }
+      somarUso(uso, r.pl, ((r.ms || 0) + (r.msc || 0)) / 1000);
+      if (r.md === "nova") { const n = porK.get(r.k); if (n) somarNova(nov, n); }
     }
   }
   for (const [k, ds] of d7) { const n = porK.get(k); if (n) n.dias7 = ds.size; }
-  const tempos = base.resp.filter(r => eRev(r) && r.ms != null && !r.previsto).slice(-80).map(r => { const t = tamU.get(r.u); const fat = t ? Math.min(Math.max(t / tamRef, 0.75), 1.6) : 1; return ((r.ms || 0) + (r.msc || 0)) / 1000 / fat; }).sort((a, b) => a - b);
+  const tempos = base.resp.filter(r => eRev(r) && r.ms != null && !r.previsto).slice(-80).map(r => ((r.ms || 0) + (r.msc || 0)) / 1000 / P.fatorTam(tamU.get(r.u), tamRef)).sort((a, b) => a - b);
   const segResp = tempos.length < 10 ? (jur ? 45 : 30) : tempos[Math.floor(tempos.length * 0.75)], segMedio = tempos.length < 10 ? null : tempos[tempos.length >> 1];
   const dias = [...diasEstudo], jan = dias.length ? Math.min(JANELA, dia - Math.min(...dias) + 1) : 0;
   const f = jan ? dias.filter(d => d > dia - jan).length * 7 / jan : 0, nMat = Math.max(o.nMaterias || 1, 1);
@@ -202,7 +218,7 @@ export function precisaReplanejar(b) {
 }
 
 /* ---------- respostas e memória ---------- */
-export const retDe = rel => P.PADRAO.ret[REL.includes(rel) ? rel : "media"];
+export const retDe = rel => P.retencaoDe({ rel });
 /** Aplica a resposta declarada ao estado de memória de ANTES da resposta (sem contar duas vezes ao trocar dúvida/chute). */
 export function memoriaApos(a, r, dia) {
   if (!a.aplicou) return null;
@@ -212,7 +228,7 @@ export function memoriaApos(a, r, dia) {
 export function confirmar(s, correta, agora, dia) {
   const a = s.atual; if (!a || a.fase !== "q" || !a.sel) return false;
   a.fase = "c"; a.c = correta ? 1 : 0; a.r = correta ? "acerto" : "erro";
-  a.aplicou = (a.md === "rev" || a.md === "nova") && !(a.estAntes && a.estAntes.ultima === dia);
+  a.aplicou = eRev(a) && !(a.estAntes && a.estAntes.ultima === dia);
   a.memRow = memoriaApos(a, a.r, dia);
   a.row = { u: a.u, k: a.k, t: agora, d: dia, r: a.r, c: a.c, ms: a.tq, msc: 0, a: a.sel, md: a.md, s: s.id, pos: a.pos, pl: a.pool, tp: a.tipo };
   if (a.memRow) a.row.nt = M.notaDe(a.r);
@@ -273,10 +289,10 @@ export async function resumoInicio(dia = today()) {
   const ult = new Map(), ultAntes = new Map(), mats = new Set(), porMat = new Map(); let ms = 0, n = 0;
   for (const r of rows) {
     if (!r.u || r.d == null) continue; const m = materiaDe(r.u);
-    if (r.md === "rev" || r.md === "nova") { ult.set(m, Math.max(ult.get(m) ?? -1e9, r.d)); ultAntes.set(m, r.d < dia ? Math.max(ultAntes.get(m) ?? -1e9, r.d) : ultAntes.get(m) ?? null); }
+    if (eRev(r)) { ult.set(m, Math.max(ult.get(m) ?? -1e9, r.d)); ultAntes.set(m, r.d < dia ? Math.max(ultAntes.get(m) ?? -1e9, r.d) : ultAntes.get(m) ?? null); }
     if (r.d === dia) {
       const t = (r.ms || 0) + (r.msc || 0); mats.add(m); ms += t; n++;
-      let p = porMat.get(m); if (!p) porMat.set(m, p = { min: 0, n: 0, livres: 0 }); p.min += t / 60000; p.n++; if (r.md !== "rev" && r.md !== "nova") p.livres++;
+      let p = porMat.get(m); if (!p) porMat.set(m, p = { min: 0, n: 0, livres: 0 }); p.min += t / 60000; p.n++; if (!eRev(r)) p.livres++;
     }
   }
   return { minutos: Math.round(ms / 60000), materias: mats.size, questoes: n, ult, ultAntes, porMat };
@@ -300,8 +316,7 @@ export async function carregarCenario(cfg) {
   const resp = await DB.getAll("respostas", "t", IDBKeyRange.lowerBound(Date.now() - JANELA * 86400000)), cen = new Map();
   for (const m of cfg.mats) {
     const lacs = (await DB.getAll("lacunas", "materia", m.id)).filter(apresentavel), base = await carregarBase(m.id, { dia: cfg.dia, lacs, resp });
-    const modDe = l => { const x = m.Mt._ass.get(l.assunto); return x ? x.modulo : null; };
-    const o = { modulos: null, modDe, incDe: id => { const x = m.Mt._mods.get(id); return x && x.incidencia; }, limite: cfg.limite, nMaterias: cfg.nMaterias };
+    const o = opcoesDe(m.Mt, cfg.limite, cfg.nMaterias);
     cen.set(m.id, { m, base, o, ctx0: montarCtx(base, Object.assign({}, o, { minutos: 1 })) });
   }
   return cen;
@@ -331,7 +346,7 @@ export function resumirPlano(ctx, plano) {
     if (it.tipo === "rev") m.flags.add(it.pool === "dif" ? "reforco" : "revisar");
     if (it.tipo === "nova" && !rec) m.flags.add("novo");
     if (n.inc === "alta") m.flags.add("alta");
-    const peso = P.PADRAO.pesoRel[REL.includes(n.rel) ? n.rel : "media"];
+    const peso = P.PADRAO.pesoRel[P.relDe(n)];
     if (P.dificil(n, ctx.dia, P.PADRAO)) m.dif = (m.dif || 0) + 1;
     m.peso = (m.peso || 0) + peso * (it.tipo === "nova" ? (rec ? 0.4 : 0.15) : Math.min(1, (1 - M.rNoDia(n.est, ctx.dia)) / 0.3) + (P.persistente(n, ctx.dia) ? 1 : P.dificil(n, ctx.dia, P.PADRAO) ? 0.5 : 0));
   }
@@ -404,7 +419,7 @@ const absorveDe = (cen, dia, virt) => id => planejarMateria(cen.get(id), BLOCO_M
 
 /* ---------- 1.2.2: blocos do dia ----------
    O dia é lido do log de respostas (não importa o caminho: Estudar agora, Estudar esta, Escolher matérias, sequência ou treino livre). */
-export const CHAVE_DIA = "pref:planoDia";    // {d, sig, meta, ids, alvos}: matérias sugeridas hoje; mantém a sugestão estável ao longo do dia
+export const CHAVE_DIA = PLANO_DIA;    // {d, sig, meta, ids, alvos}: matérias sugeridas hoje; mantém a sugestão estável ao longo do dia
 /* alvos[matéria] = {a, c, i}: duração planejada de verdade HOJE (pode ser menor que a padrão da matéria).
    a = alvo que conclui o bloco; c = bloco completo combinado; i = já iniciado (não muda mais com a meta nem com o tempo padrão). */
 const doDia = (g, d) => g && g.d === d && Array.isArray(g.ids) ? g : null;

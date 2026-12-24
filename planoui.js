@@ -7,30 +7,29 @@ import * as PJ from "./projecao.js";
 import * as MO from "./modulos.js";
 import { cartaoMateria, avisoMeta, feitasHTML, montarPlano, editorDia, ligarDia } from "./inicio.js";
 
-const { diaDeISO, isoDeDia } = SS;
-const num = (v, min, max, d) => { const n = Math.round(Number(v)); return Number.isFinite(n) && n >= min && n <= max ? n : d; };
+const { diaDeISO, isoDeDia, num, minutosDe, metaDe } = SS;
 
 export async function viewPlano(H, abrir) {
   const { $, esc, MATS, PREF } = H, hoje = today();
   const nAg = [...H.MODN.keys()].filter(k => !H.liberado(k)).length;
   const prova = PREF.get("pref:prova") || "", dias = prova ? diaDeISO(prova) - hoje : null;
   let h = `<div class="box" id="cro" hidden></div><div class="box"><h2>Meta e prova</h2>
-    <label class="pl">Meta diária<span><input id="pMeta" type="number" inputmode="numeric" min="10" max="600" step="5" value="${num(PREF.get("pref:meta"), 10, 600, 60)}"> min</span></label>
+    <label class="pl">Meta diária<span><input id="pMeta" type="number" inputmode="numeric" min="10" max="600" step="5" value="${metaDe(PREF)}"> min</span></label>
     <label class="pl">Data da prova<span><input id="pProva" type="date" value="${esc(prova)}"></span></label>
     <div class="hrow"><button type="button" class="sec" id="pProvaOk" disabled>Salvar data da prova</button></div>
     <p class="hint">${dias != null && dias >= 0 ? "A data da prova ajusta o ritmo do planejamento." : "Sem a data da prova, o planejamento usa o ritmo normal."} Tudo fica só neste aparelho.</p></div>
-  <div class="box"><h2>Minutos por matéria</h2><p class="hint">Usados quando você começa uma sessão por tempo. Padrão: 15 min. No plano do dia, o bloco encolhe quando a matéria tem pouco a praticar e cresce quando a meta tem tempo sobrando.</p>${[...MATS.values()].map(M => `<label class="pl">${esc(M.nome)}<span><input class="pMin" data-m="${esc(M.id)}" type="number" inputmode="numeric" min="5" max="180" step="5" value="${num(PREF.get("pref:min:" + M.id), 5, 180, 15)}"> min</span></label>`).join("")}</div>
+  <div class="box"><h2>Minutos por matéria</h2><p class="hint">Usados quando você começa uma sessão por tempo. Padrão: 15 min. No plano do dia, o bloco encolhe quando a matéria tem pouco a praticar e cresce quando a meta tem tempo sobrando.</p>${[...MATS.values()].map(M => `<label class="pl">${esc(M.nome)}<span><input class="pMin" data-m="${esc(M.id)}" type="number" inputmode="numeric" min="5" max="180" step="5" value="${minutosDe(PREF)(M.id)}"> min</span></label>`).join("")}</div>
   <div class="box"><h2>Teoria estudada</h2><p class="hint">${nAg ? `${nAg === 1 ? "1 módulo aguarda" : `${nAg} módulos aguardam`} o registro da teoria e ${nAg === 1 ? "fica" : "ficam"} fora do plano até lá.` : "Todos os módulos do app já têm a teoria registrada."} Os estudados nos últimos 7 dias entram primeiro.</p><div class="hrow"><button class="sec" id="pMod">Registrar ou conferir em Módulos</button></div>`;
   $("view").innerHTML = h + `</div><details class="box" id="pjBox"><summary><b>Simular outras disponibilidades até a prova</b></summary><div id="pjCorpo"></div></details>`;
   const pj = $("pjBox"), ver = () => { if (!pj.isConnected) document.removeEventListener("visibilitychange", ver); else if (document.visibilityState === "visible") conferirProjecao(H); };
   pj.ontoggle = e => { if (e.target === pj) conferirProjecao(H); }; document.addEventListener("visibilitychange", ver); // ao voltar ao app (outro dia, por exemplo) confere de novo
   cronograma(H);
-  $("pMeta").onchange = e => { const v = num(e.target.value, 10, 600, 60); e.target.value = v; H.setPref("pref:meta", v); cronograma(H); conferirProjecao(H, true); };
+  $("pMeta").onchange = e => { const v = SS.metaOk(e.target.value); e.target.value = v; H.setPref("pref:meta", v); cronograma(H); conferirProjecao(H, true); };
   // 1.2.7: só grava no botão. No iPhone, abrir o calendário vazio já preenche "hoje" e dispara `change`.
   const provaEm = () => diaDeISO($("pProva").value) != null ? $("pProva").value : "", botaoProva = () => { const b = $("pProvaOk"), v = provaEm(); b.disabled = v === (PREF.get("pref:prova") || ""); b.textContent = v || b.disabled ? "Salvar data da prova" : "Retirar data da prova"; };
   $("pProva").oninput = $("pProva").onchange = botaoProva;
   $("pProvaOk").onclick = () => { H.setPref("pref:prova", provaEm()); botaoProva(); $("pProvaOk").textContent = provaEm() ? "Data salva" : "Data retirada"; cronograma(H); conferirProjecao(H, true); };
-  $("view").querySelectorAll(".pMin").forEach(i => i.onchange = () => { const v = num(i.value, 5, 180, 15); i.value = v; H.setPref("pref:min:" + i.dataset.m, v); cronograma(H); conferirProjecao(H, true); });
+  $("view").querySelectorAll(".pMin").forEach(i => i.onchange = () => { const v = SS.minutosOk(i.value); i.value = v; H.setPref("pref:min:" + i.dataset.m, v); cronograma(H); conferirProjecao(H, true); });
   $("pMod").onclick = () => H.go({ v: "modulos" });
   if (abrir === "projecao") { pj.open = true; pj.scrollIntoView({ block: "start" }); }
 }
@@ -72,16 +71,16 @@ async function lerProjecao(H, form) {
   const { MATS, G2N, PREF } = H, dia = today(), limite = H.limite(), mats = [...MATS.values()].filter(M => (G2N.get(M.id) || 0) > 0).map(M => ({ id: M.id, nome: M.nome, Mt: M })), semNovo = [...MATS.values()].filter(M => !(G2N.get(M.id) > 0)).map(M => M.nome);
   // 1.2.4: módulos do app sem teoria entram na simulação até a data prevista (na ordem do cronograma, se houver um); nada é liberado de verdade
   const crono = PREF.get(MO.CRONO) || null, fim = Math.min(Math.max(form.fim ?? MO.fimPadrao(dia, limite), dia), limite), aguarda = mats.flatMap(m => (m.Mt.modulos || []).map(x => m.id + ":" + x.id)).filter(k => H.MODN.has(k) && !H.liberado(k));
-  const entradas = PJ.entradas({ aguarda, crono, lib: H.liberado, existe: k => H.MODN.has(k), materia: id => (G2N.get(id) || 0) > 0, dia, fim }), mods = crono ? 0 : form.mods;
-  const minDe = id => num(PREF.get("pref:min:" + id), 5, 180, 15), [r, cen, rows] = await Promise.all([SS.resumoInicio(dia), SS.carregarCenario({ mats, dia, limite, nMaterias: mats.length }), DB.getAll("respostas")]);
-  return { dia, limite, fim, entradas, mods, mats, semNovo, minDe, r, cen, rows, meta: num(PREF.get("pref:meta"), 10, 600, 60), sig: PJ.assinatura(cen, rows, [dia, limite, form.dias, mods, form.dep, fim, entradas, r.minutos, mats.map(m => minDe(m.id)), semNovo]) };
+  const entradas = MO.entradas({ aguarda, crono, lib: H.liberado, existe: k => H.MODN.has(k), materia: id => (G2N.get(id) || 0) > 0, dia, fim }), mods = crono ? 0 : form.mods;
+  const minDe = minutosDe(PREF), [r, cen, rows] = await Promise.all([SS.resumoInicio(dia), SS.carregarCenario({ mats, dia, limite, nMaterias: mats.length }), DB.getAll("respostas")]);
+  return { dia, limite, fim, entradas, mods, mats, semNovo, minDe, r, cen, rows, meta: metaDe(PREF), sig: PJ.assinatura(cen, rows, [dia, limite, form.dias, mods, form.dep, fim, entradas, r.minutos, mats.map(m => minDe(m.id)), semNovo]) };
 }
 /** Formulário. Só calcula quando a pessoa pede; nada é gravado e a meta não muda. */
 function telaProjecao(H) {
   const { $, PREF } = H, el = $("pjCorpo"), lim = H.limite();
   if (lim == null || lim - today() < 7) { el.innerHTML = `<p class="hint">${lim == null ? "Preencha a data da prova, em “Meta e prova”, para usar esta simulação." : "Faltam poucos dias para a prova: a simulação só faz sentido com uma semana ou mais pela frente."}</p>`; return; }
   const c = $("pjDias") ? lerForm($) : PJC && PJC.form, crono = PREF.get(MO.CRONO) || null, nAg = [...H.MODN.keys()].filter(k => !H.liberado(k)).length, guard = diaDeISO(PREF.get(MO.FIM) || ""), fim0 = Math.min(Math.max(guard ?? MO.fimPadrao(today(), lim), today()), lim);
-  const nHip = MO.pendentes(crono, H.liberado).flatMap(x => x.ks).filter(k => !H.MODN.has(k) && (H.G2N.get(k.slice(0, k.indexOf(":"))) || 0) > 0).length;
+  const nHip = MO.pendentes(crono, H.liberado).flatMap(x => x.ks).filter(k => !H.MODN.has(k) && (H.G2N.get(SS.materiaDe(k)) || 0) > 0).length;
   el.innerHTML = `<p class="hint">Repete o planejador do app dia a dia até a prova, com o seu ritmo e os seus acertos, para comparar tempos de estudo. É só uma consulta: nada é gravado e a sua meta não muda.</p>
     <label class="pl">Dias de estudo por semana<span><select id="pjDias">${[3, 4, 5, 6, 7].map(n => `<option ${n === (c ? c.dias : 6) ? "selected" : ""}>${n}</option>`).join("")}</select></span></label>
     <label class="pl">Outro tempo para comparar<span><input id="pjMeta" type="number" inputmode="numeric" min="10" max="600" step="5" placeholder="—" value="${c && c.outra ? c.outra : ""}"> min</span></label>

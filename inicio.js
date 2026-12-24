@@ -3,10 +3,9 @@ import * as DB from "./db.js";
 import * as SS from "./sessao.js";
 import { today } from "./srs.js";
 import { teoriaInicio, ligarTeoria } from "./modulosui.js";
+const { minutosDe, metaDe, plural } = SS;
 
 const MODOS = [["tempo", "Por tempo", "Padrão: o app escolhe o que estudar em cada matéria."], ["quantidade", "Por quantidade", "Uma rodada com o número de questões que você escolher."], ["sequencial", "Módulo em sequência", "Na ordem da apostila. Escolha abaixo: só as inéditas, ou todas as atividades do módulo (treino livre)."], ["livre", "Treino livre", "Tudo embaralhado. Não muda sua memória nem sua agenda."]];
-const num = (v, d, a = 1, b = 999) => { const n = Math.round(Number(v)); return Number.isFinite(n) && n >= a && n <= b ? n : d; };
-
 
 /* ---------- 1.2.1: blocos visuais compartilhados (Início e Plano) ---------- */
 const pct1 = p => String(p).replace(".", ",");
@@ -25,18 +24,17 @@ export function incHTML(inc, esc, materia) {
   return `<div class="incd"><p><b>Incidência ${esc(niv)}</b> · ${inc.natureza === "inferencia" ? "nível estimado a partir do mapeamento (inferência)" : "nível indicado pelo professor"}</p><ul>${temas}</ul><p class="hint">O percentual é do tema, não do módulo.${inc.fonte ? ` Fonte: ${esc(inc.fonte)}.` : ""}</p></div>`;
 }
 /** "há 3 dias", "hoje", "ontem" (dias reais desde a data). */
-const ha = d => { if (d == null) return ""; const n = today() - d; return n <= 0 ? "hoje" : n === 1 ? "ontem" : `há ${n} dias`; };
+export const ha = d => { if (d == null) return ""; const n = today() - d; return n <= 0 ? "hoje" : n === 1 ? "ontem" : `há ${n} dias`; };
 /** Módulo de incidência inferida abaixo da alta que é só PARTE de um tema de alta incidência (não herda o peso nem o percentual do tema). */
 export const parteDeTemaAlto = inc => !!(inc && inc.nivel !== "alta" && (inc.temas || []).some(t => t.nivelDoTema === "alta" && t.correspondencia === "contido"));
 const PARTE = `<small class="parte">Parte de um tema de alta incidência</small>`;
 const quando = m => { const a = [m.teoria != null ? `Teoria estudada ${ha(m.teoria)}` : "", m.ultima != null ? `última prática ${ha(m.ultima)}` : "ainda sem prática neste módulo"].filter(Boolean).join(" · "); return a ? `${a}. ` : ""; };
 const datasMod = e => [e.teoria != null ? `Teoria ${SS.fmtDia(e.teoria)} (${ha(e.teoria)})` : "", e.ultima != null ? `Prática ${SS.fmtDia(e.ultima)} (${ha(e.ultima)})` : ""].filter(Boolean).join(" · ");
-const pl = (n, a, b) => `${n} ${n === 1 ? a : b}`;
 /** "Por que hoje": até 3 motivos, do que mais pesou para o que menos pesou na escolha desta matéria. */
 export function porQueHoje(it) {
   const n = it.av && it.av.n; if (!n) return "";
-  const t = { revisao: n.vencidos ? pl(n.vencidos, "conhecimento no momento de rever", "conhecimentos no momento de rever") : "",
-    dificuldade: n.frageis ? pl(n.frageis, "ponto pede reforço", "pontos pedem reforço") : "", recente: "teoria estudada há pouco",
+  const t = { revisao: n.vencidos ? plural(n.vencidos, "conhecimento no momento de rever", "conhecimentos no momento de rever") : "",
+    dificuldade: n.frageis ? plural(n.frageis, "ponto pede reforço", "pontos pedem reforço") : "", recente: "teoria estudada há pouco",
     prova: it.av.partes.prova >= 0.7 ? "conteúdo com bom peso na prova" : "", volta: it.nunca ? "matéria ainda sem prática" : it.diasParada > 1 ? `última prática há ${it.diasParada} dias` : "" };
   return it.porque.slice().sort((a, b) => (a === "prova") - (b === "prova")).map(k => t[k]).filter(Boolean).slice(0, 3).join(" · "); // o peso na prova muda pouco de um dia para outro: fica por último
 }
@@ -46,9 +44,9 @@ export function cartaoMateria(it, H, o = {}) {
   const mots = [...(it.nunca ? ["primeira"] : it.retomar ? ["retomar"] : [])]; it.modulos.forEach(m => m.motivos.forEach(k => { if (!mots.includes(k)) mots.push(k); }));
   const ord = ["primeira", "retomar", "recente", "reforco", "revisar", "novo", "alta"], top = ord.filter(k => mots.includes(k)), porque = porQueHoje(it);
   const inc = id => Mt._mods.get(id) && Mt._mods.get(id).incidencia, mods = it.modulos.map(m => `<p class="smod"><b>${esc(m.id)}</b> ${esc(nomes.get(m.id) || "")}${it.comece === m.id ? ` <small class="aqui">Comece por aqui</small>` : ""}</p>`).join("");
-  const det = it.modulos.map(m => `<div class="sdet"><p><b>Módulo ${esc(m.id)} · ${esc(nomes.get(m.id) || "")}</b> ${incMeter(m.inc, esc)}${it.comece === m.id ? ` <small class="aqui">Comece por aqui</small>` : ""}</p>${parteDeTemaAlto(inc(m.id)) ? `<p>${PARTE}</p>` : ""}<p class="hint">${quando(m)}Cerca de ${pl(m.n, "questão", "questões")}${m.novas ? `, ${m.novas === 1 ? "1 nova" : m.novas + " novas"}` : ""}</p>${m.motivos.map(k => `<p class="hint">• ${esc(SS.MOTIVOS[k])}: ${esc(EXPLICA[k])}</p>`).join("")}${m.inc ? `<details class="ming"><summary>Incidência na VUNESP</summary>${incHTML(Mt._mods.get(m.id) && Mt._mods.get(m.id).incidencia, esc, it.id)}</details>` : ""}</div>`).join("");
+  const det = it.modulos.map(m => `<div class="sdet"><p><b>Módulo ${esc(m.id)} · ${esc(nomes.get(m.id) || "")}</b> ${incMeter(m.inc, esc)}${it.comece === m.id ? ` <small class="aqui">Comece por aqui</small>` : ""}</p>${parteDeTemaAlto(inc(m.id)) ? `<p>${PARTE}</p>` : ""}<p class="hint">${quando(m)}Cerca de ${plural(m.n, "questão", "questões")}${m.novas ? `, ${m.novas === 1 ? "1 nova" : m.novas + " novas"}` : ""}</p>${m.motivos.map(k => `<p class="hint">• ${esc(SS.MOTIVOS[k])}: ${esc(EXPLICA[k])}</p>`).join("")}${m.inc ? `<details class="ming"><summary>Incidência na VUNESP</summary>${incHTML(Mt._mods.get(m.id) && Mt._mods.get(m.id).incidencia, esc, it.id)}</details>` : ""}</div>`).join("");
   return `<article class="sug" data-m="${esc(it.id)}"><header><b>${esc(it.nome)}</b><em>${it.parcial ? "mais " : ""}${it.minutos} min</em></header>${it.parcial ? `<p class="hint">Você já fez ${Math.max(1, Math.round(it.feitoMin))} min hoje; este é o restante do bloco.</p>` : ""}${porque ? `<p class="spq"><b>Por que ${o.futuro ? "neste dia" : "hoje"}:</b> ${esc(porque)}</p>` : ""}${mods}<p class="schips">${chips(top, esc, 3)}</p>
-    <details class="sdt"><summary>Detalhes · cerca de ${pl(it.nPrev || it.nItens, "questão", "questões")}</summary>${it.nunca ? `<p class="hint">• ${esc(EXPLICA.primeira)}</p>` : it.retomar ? `<p class="hint">• ${it.diasParada != null ? `Faz ${it.diasParada} dias que você não pratica esta matéria.` : esc(EXPLICA.retomar)}</p>` : ""}${det}</details>${o.semBotoes ? "" : `<div class="hrow"><button class="sec" data-go="${esc(it.id)}">Estudar esta</button><button class="sec" data-pers="${esc(it.id)}">Escolher módulos</button></div>`}</article>`;
+    <details class="sdt"><summary>Detalhes · cerca de ${plural(it.nPrev || it.nItens, "questão", "questões")}</summary>${it.nunca ? `<p class="hint">• ${esc(EXPLICA.primeira)}</p>` : it.retomar ? `<p class="hint">• ${it.diasParada != null ? `Faz ${it.diasParada} dias que você não pratica esta matéria.` : esc(EXPLICA.retomar)}</p>` : ""}${det}</details>${o.semBotoes ? "" : `<div class="hrow"><button class="sec" data-go="${esc(it.id)}">Estudar esta</button><button class="sec" data-pers="${esc(it.id)}">Escolher módulos</button></div>`}</article>`;
 }
 /** O que já foi estudado hoje, por qualquer caminho: concluído (✓) ou em parte (meio círculo), com o tempo real. */
 export function feitasHTML(feitas, esc) {
@@ -61,14 +59,13 @@ export const avisoMeta = (dia, esc) => dia.alem ? `<p class="hs aviso">Sua escol
   : dia.ajustado ? `<p class="hs aviso">Ajustado para caber nos ${dia.restante} min que ainda cabem na meta${dia.fora && dia.fora.length ? ` (${esc(dia.fora.map(x => x.nome).join(", "))} ${dia.fora.length === 1 ? "ficou" : "ficaram"} de fora)` : ""}. <button type="button" class="lnk" data-alem="${dia.dia}" data-v="1">Ultrapassar a meta (opcional)</button></p>` : "";
 export const alemDe = PREF => d => PREF.get(SS.chaveAlem(d)) === true;
 export const sobrescrita = (PREF, d) => { const v = PREF.get(SS.chaveDia(d)); return Array.isArray(v) && v.length ? v : null; };
-export const minutosDe = PREF => id => num(PREF.get("pref:min:" + id), SS.PADRAO_MIN, 5, 180);
 
 /** Plano de hoje (e projeção de `dias`): uma única montagem para Início, Plano e fim de sessão. Só grava a lista de matérias do dia (pref:planoDia). */
 export async function montarPlano(H, dias = 1, res) {
   const { MATS, PREF } = H, dia = today(), mats = H.matsLiberadas().map(M => ({ id: M.id, nome: M.nome, Mt: M }));
   if (!mats.length) return null;
   const [r, cen] = await Promise.all([res || SS.resumoInicio(dia), SS.carregarCenario({ mats, dia, limite: H.limite(), nMaterias: H.nMateriasG2() })]);
-  const pj = SS.projetar(cen, { mats, dia, dias, meta: num(PREF.get("pref:meta"), SS.PADRAO_META, 10, 600), feito: r.minutos, minDe: minutosDe(PREF), ult: r.ult, ultAntes: r.ultAntes, porMat: r.porMat,
+  const pj = SS.projetar(cen, { mats, dia, dias, meta: metaDe(PREF), feito: r.minutos, minDe: minutosDe(PREF), ult: r.ult, ultAntes: r.ultAntes, porMat: r.porMat,
     over: d => sobrescrita(PREF, d), alem: alemDe(PREF), guardado: PREF.get(SS.CHAVE_DIA), nomeDe: id => (MATS.get(id) || {}).nome || id });
   if (pj[0].guardar) H.setPref(SS.CHAVE_DIA, pj[0].guardar);
   return { cen, dias: pj, hoje: pj[0], mats, res: r };
@@ -96,7 +93,7 @@ export function editorDia(H, el, d, mats, pronto) {
 
 export async function viewInicio(H) {
   const vale = H.tela();
-  const { $, esc, MATS, PREF, G2N } = H, plural = (n, a, b) => `${n} ${n === 1 ? a : b}`;
+  const { $, esc, MATS, PREF, G2N } = H;
   const algumG2 = [...G2N.values()].some(n => n > 0), mats2 = H.matsLiberadas(), temG2 = mats2.length > 0; // 1.2.4: só matérias com módulo já estudado
   if (!MATS.size) {
     $("view").innerHTML = H.banners() + `<div class="box"><h2>Bem-vindo</h2><p>Nenhuma matéria importada ainda. O aplicativo não traz as atividades dentro dele: elas ficam nos arquivos do seu banco, guardados no seu iCloud.</p><div class="hrow"><button class="pri" id="goMan">Ir para o Gerenciamento</button></div></div>`;
@@ -107,7 +104,7 @@ export async function viewInicio(H) {
   // uma sessão aberta sem nenhuma resposta não tem progresso a retomar: some, e o plano do dia continua à vista
   const valida = SS.sessaoValida(snap, Date.now(), today()) && !SS.sessaoVazia(snap);
   if (snap && !valida) SS.apagarSessao().catch(() => {});
-  const meta = num(PREF.get("pref:meta"), SS.PADRAO_META, 10, 600), pct = Math.min(100, Math.round(res.minutos / meta * 100)), minDe = minutosDe(PREF);
+  const meta = metaDe(PREF), pct = Math.min(100, Math.round(res.minutos / meta * 100)), minDe = minutosDe(PREF);
   // só se o planejador falhar: ordem simples, da matéria estudada há mais tempo para a mais recente
   const ordem = mats2.slice().sort((a, b) => (res.ult.get(a.id) ?? -1e9) - (res.ult.get(b.id) ?? -1e9) || a.nome.localeCompare(b.nome, "pt-BR")), simples = ordem.slice(0, 4);
   // a sugestão usa o MESMO planejador da sessão (somente leitura) e desconta o que já foi estudado hoje, por qualquer caminho
@@ -174,7 +171,7 @@ function bindModulos(div) {
 
 /** Treino livre e sequência completa também só usam módulos já estudados. */
 const atividadesLivres = async (H, { materia: m, modulos }) => {
-  const Mt = H.MATS.get(m), set = modulos && new Set(modulos), modDe = l => (Mt._ass.get(l.assunto) || {}).modulo;
+  const Mt = H.MATS.get(m), set = modulos && new Set(modulos), modDe = l => SS.moduloDe(Mt, l);
   return (await DB.getAll("lacunas", "materia", m)).filter(l => SS.apresentavel(l) && (!Mt._ass.has(l.assunto) || H.liberado(m + ":" + modDe(l))) && (!set || set.has(modDe(l))));
 };
 /** Painel "Escolher matérias": modo, matérias, minutos ou questões, módulos. Seleção sempre manual. */
@@ -193,8 +190,8 @@ function painel(H, { ordem, minDe, cen, concl, adicional }, pre) {
       if (!div.dataset.pronto) {
         if (cen && cen.has(m)) { div.innerHTML = listaModulos(H, cen, m, minDe, pre && pre.materia === m ? new Set(pre.modulos) : null); bindModulos(div); }
         else {
-          const Mt = H.MATS.get(m), ids = new Set((await DB.getAll("lacunas", "materia", m)).filter(SS.apresentavel).map(l => (Mt._ass.get(l.assunto) || {}).modulo));
-          div.innerHTML = (Mt.modulos || []).filter(x => ids.has(x.id) && H.liberado(m + ":" + x.id)).map(x => `<label class="pkc"><input type="checkbox" class="pkmod" value="${esc(x.id)}" checked> <span>Módulo ${esc(x.id)} · ${esc(x.nome)}</span></label>`).join("") || "<p class='hint'>Sem módulos.</p>";
+          const Mt = H.MATS.get(m);
+          div.innerHTML = (Mt.modulos || []).filter(x => H.MODN.has(m + ":" + x.id) && H.liberado(m + ":" + x.id)).map(x => `<label class="pkc"><input type="checkbox" class="pkmod" value="${esc(x.id)}" checked> <span>Módulo ${esc(x.id)} · ${esc(x.nome)}</span></label>`).join("") || "<p class='hint'>Sem módulos.</p>";
         }
         div.dataset.pronto = 1;
       }

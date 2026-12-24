@@ -3,7 +3,7 @@ import * as DB from "./db.js";
 import * as S from "./srs.js";
 import * as X from "./data.js";
 import * as SS from "./sessao.js";
-import { criarQuiz, FS_OPCOES } from "./quiz.js";
+import { criarQuiz, FS_OPCOES, alternativaHTML, figuraHTML } from "./quiz.js";
 import { viewInicio, montarPlano } from "./inicio.js";
 import { viewPlano, ajustesHTML, bindAjustes } from "./planoui.js";
 import * as EU from "./estatui.js";
@@ -14,7 +14,7 @@ export const APP_VERSION = "1.2.9";
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const fmt = s => esc(s).replace(/\*\*(.+?)\*\*/g, "<mark>$1</mark>").replace(/\n/g, "<br>");
-const plural = (n, a, b) => `${n} ${n === 1 ? a : b}`;
+const { plural, materiaDe } = SS;
 const dataBR = iso => { try { return new Date(iso).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" }); } catch (e) { return String(iso); } };
 const diaBR = n => new Date(n * 86400000 + new Date().getTimezoneOffset() * 60000).toLocaleDateString("pt-BR", { weekday: "short", day: "2-digit", month: "2-digit" });
 
@@ -27,6 +27,7 @@ const PREF = new Map();
 const G2N = new Map();    // matéria -> nº de atividades da geração 2 (sistema novo)
 const MODN = new Map();   // "matéria:módulo" -> nº de atividades da geração 2 (1.2.4)
 const EST = new Map();    // "matéria:módulo" -> registro da teoria (store estudos)
+const modDe = l => SS.moduloDe(MATS.get(l.materia), l); // atividade -> módulo
 let route = { v: "home" };
 let SESSION = null;
 let respostasDesdeBackup = 0;
@@ -50,9 +51,8 @@ async function loadAll() {
   const G2 = new Set(g2.map(l => l.uid)); const keys = G2.size ? keys0.filter(u => !G2.has(u)) : keys0;
   MATS.clear(); mats.sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR")).forEach(m => MATS.set(m.id, derive(m)));
   PR.clear(); prog.forEach(r => PR.set(r.uid, [r.s, r.p, r.due, r.ok, r.err]));
-  ACTIVE = new Map(); keys.forEach(u => { const m = u.slice(0, u.indexOf(":")); if (!ACTIVE.has(m)) ACTIVE.set(m, new Set()); ACTIVE.get(m).add(u); });
+  ACTIVE = new Map(); keys.forEach(u => { const m = materiaDe(u); if (!ACTIVE.has(m)) ACTIVE.set(m, new Set()); ACTIVE.get(m).add(u); });
   // 1.2.4: o que cada módulo tem e se a teoria já foi registrada; na primeira vez, confere os módulos anteriores à regra (nada é inventado nem apagado)
-  const modDe = l => { const M = MATS.get(l.materia), a = M && M._ass.get(l.assunto); return a ? a.modulo : null; };
   MODN.clear(); for (const l of g2) if (SS.apresentavel(l)) { const m = modDe(l); if (m != null) MODN.set(l.materia + ":" + m, (MODN.get(l.materia + ":" + m) || 0) + 1); }
   if (await MO.migrar(g2, modDe)) meta = await DB.getAll("meta");
   g2 = null; await lerEstudos();
@@ -100,13 +100,13 @@ function makeSession(ctx) {
   const begin = L => { clearTimeout(st.atmr); const n = SIZE && L.length > SIZE ? SIZE : L.length; st.Q = L.slice(0, n); st.rest = L.slice(n); st.i = 0; st.hit = 0; st.missed = []; st.streak = 0; show(); };
   const parts = x => String(x).split(" | ");
   const clozeHTML = (d, fill, cls) => { const seg = d.s.split("___"); const f = fill ? parts(fill) : []; return seg.map((t, n) => esc(t).replace(/\n/g, "<br>") + (n < seg.length - 1 ? `<span class="blank ${cls || ""}">${f[n] !== undefined ? esc(f[n]) : "&nbsp;".repeat(12)}</span>` : "")).join(""); };
-  const optHTML = o => parts(o).map(esc).join('<span class="sep">/</span>');
+  const optHTML = o => alternativaHTML(o, esc);
   const artLabel = d => {
     const M = MATS.get(d.m); if (d.ar === undefined || !M._hasArt) return ""; const A = M._arts.get(d.ar); if (!A) return ""; const r = String(d.ref || "");
     const where = d.pr >= 900 ? `${A.rotulo} · ${d.pk === "Anotações" ? "Anotação da apostila" : d.pk === "Súmulas" ? (/súmula/i.test(r) ? r : "Súmula") : d.pk === "Jurisprudência" ? "Jurisprudência (anotação da apostila)" : "Quadro resumido da apostila"}` : r === "lei" ? A.rotulo : `${A.rotulo}, ${r}`;
     return `<div class="artbox"><b>${esc(where)}</b> <span>· ${esc(A.titulo || "")}</span>${A.contexto ? `<small>Sobre o artigo: ${esc(A.contexto)}</small>` : ""}</div>`;
   };
-  const pic = d => { const M = MATS.get(d.m); const src = d.img && M.imagens && M.imagens[d.img]; return src && /^data:image\//.test(src) ? `<figure class="pic"><img src="${esc(src)}" alt="Imagem da apostila"></figure>` : ""; };
+  const pic = d => figuraHTML(MATS.get(d.m), d.img, esc);
   const label = d => { const M = MATS.get(d.m); const a = M._ass.get(d.t); const mo = M._mods.get(a ? a.modulo : ""); const tp = M._tipos.get(d.k) || { nomeCompleto: d.k };
     $("tTema").textContent = (ctx.multi ? M.nome + " · " : "") + `Mód. ${mo ? mo.id : "?"} · ${a ? a.nome : ""}`;
     $("tKind").innerHTML = `<span class="dot" style="background:${esc(tp.cor || "var(--ink)")}"></span>${esc(tp.nomeCompleto || tp.nome)}`; };
@@ -321,7 +321,7 @@ async function viewManage(open) {
   $("btPersist").onclick = async () => { const r = navigator.storage && navigator.storage.persist ? await navigator.storage.persist().catch(() => false) : false; armazInfo(r); };
   $("btLac").onclick = () => pegarArquivos(true, fs => planLacunas(fs));
   $("btInc").onclick = () => pegarArquivos(true, fs => planInc(fs));
-  $("btCro").onclick = () => pegarArquivos(false, fs => { if (importarCronograma(H, fs[0], $("croOut"))) { const c = PREF.get(MO.CRONO); $("croSt").textContent = `Guardado: ${c.nome || "cronograma"} · ${plural(c.semanas.length, "semana", "semanas")}, ${plural(c.semanas.flat().length, "módulo", "módulos")}.`; } });
+  $("btCro").onclick = () => pegarArquivos(false, fs => { if (importarCronograma(H, fs[0], $("croOut"))) { $("croSt").textContent = cronogramaTexto(PREF.get(MO.CRONO)); } });
   if ($("btCroX")) $("btCroX").onclick = () => { setPref(MO.CRONO, null); go({ v: "manage", open: "crono" }); };
   $("btHist").onclick = () => pegarArquivos(true, fs => planHist(fs));
   $("btHistEx").onclick = e => ocupado(e.target, async () => { const m = $("selHist").value; const o = await X.exportarHistorico(m || null); const nome = `historico-${m || "todas"}-${stamp()}.json`; oferecer($("histExOut"), nome, o); }); // o histórico não leva os dados do sistema novo: não conta como backup
@@ -510,12 +510,12 @@ const H = {
   tela: () => { const n = ++TELA; return () => n === TELA; }, // 1.2.9: cada tela pede a vez ao começar; depois de esperar dados, só desenha se nada mais novo abriu
   MODN, EST, liberado: k => MO.liberado(EST.get(k), S.today()),
   /** Matérias com pelo menos um módulo liberado: só elas entram em planos, sessões e recomendações. */
-  matsLiberadas: () => { const ok = new Set(); for (const k of MODN.keys()) if (H.liberado(k)) ok.add(k.slice(0, k.indexOf(":"))); return [...MATS.values()].filter(M => ok.has(M.id)); },
+  matsLiberadas: () => { const ok = new Set(); for (const k of MODN.keys()) if (H.liberado(k)) ok.add(materiaDe(k)); return [...MATS.values()].filter(M => ok.has(M.id)); },
   nMateriasG2: () => H.matsLiberadas().length || 1,
   /** Registra (ou retira) a teoria e ajusta a sessão aberta. O plano do dia se refaz sozinho (a assinatura muda). */
   teoria: async (ks, v) => { await MO.registrar(ks, v); await H.teoriaMudou(ks); },
   desfazerTeoria: async (ks, ant) => { await MO.restaurar(ks, ant); await H.teoriaMudou(ks); },
-  teoriaMudou: async ks => { await lerEstudos(); await SS.ajustarSessao(l => { const M = MATS.get(l.materia), a = M && M._ass.get(l.assunto); return a ? a.modulo : null; }, H.liberado, ks); },
+  teoriaMudou: async ks => { await lerEstudos(); await SS.ajustarSessao(modDe, H.liberado, ks); },
   respostaGravada: () => { respostasDesdeBackup++; DB.setMeta("respostasDesdeBackup", respostasDesdeBackup).catch(() => {}); },
   sair: () => go({ v: "home" }), sessaoEncerrada: () => {}, planoHoje: async () => { const p = await montarPlano(H); return p && p.hoje; },
   iniciarSessao: cfg => { const g = SS.registrarInicio(PREF.get(SS.CHAVE_DIA), cfg, S.today()); if (g) setPref(SS.CHAVE_DIA, g); H.tela(); return QZ.iniciar(cfg); }, retomarSessao: snap => { H.tela(); return QZ.retomarSessao(snap); }

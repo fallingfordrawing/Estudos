@@ -3,7 +3,7 @@
 import * as M from "./memoria.js";
 import * as P from "./plano.js";
 
-export const REG = md => md === "rev" || md === "nova";
+export const REG = M.regular;
 export const MIN_RESP = 10, MIN_ATIV = 5, MIN_DIAS = 2;
 export const classe = r => r.r === "chute" ? "chute" : r.r === "duvida" ? "duvida" : r.r === "erro" || r.c === 0 ? "erro" : "normal";
 export const janela = (hoje, n = 7) => ({ de: hoje - n + 1, ate: hoje });          // semana = últimos 7 dias (incluindo hoje)

@@ -4,8 +4,6 @@
 import * as M from "./memoria.js";
 import * as P from "./plano.js";
 import * as SS from "./sessao.js";
-import { entradas } from "./modulos.js";
-export { entradas };
 import { hash } from "./srs.js";
 
 export const METAS = Object.freeze([30, 60, 90, 120]);
@@ -18,11 +16,11 @@ export const NIVEIS = Object.freeze([
   { id: "am100", nome: "Todos os de relevância alta e média", rels: ["alta", "media"], alvo: INTEGRAL },
   { id: "tudo", nome: "Cobertura integral (alta, média e baixa)", rels: ["alta", "media", "baixa"], alvo: INTEGRAL }]);
 export const DESVIO = 0.8;                  // algumas questões são bem mais difíceis que outras (escala logit); sem isso a projeção fica otimista (conferido com o simulador independente)
-const REL = ["alta", "media", "baixa"], relDe = r => REL.includes(r) ? r : "media";
+const REL = ["alta", "media", "baixa"], relDe = rel => P.relDe({ rel });
 /** Conhecimentos (núcleos) de TODO o conteúdo do app, liberado ou não: [{k, rel, mod}] */
 export function conteudo(c) { const o = new Map(); for (const l of c.base.lacs) { const k = M.chave(c.m.id, l); let n = o.get(k); if (!n) o.set(k, n = { k, rel: l.relevancia, mod: c.o.modDe(l) }); if (!n.rel && l.relevancia) n.rel = l.relevancia; } return [...o.values()]; }
 const cl = (x, a, b) => Math.min(Math.max(x, a), b), lgt = p => Math.log(p / (1 - p)), sig = x => 1 / (1 + Math.exp(-x));
-const eRev = r => r.md === "rev" || r.md === "nova", lembrou = r => r.r === "acerto" || r.r === "duvida"; // chute conta como não lembrado, igual à memória
+const eRev = r => M.regular(r.md), lembrou = r => r.r === "acerto" || r.r === "duvida"; // chute conta como não lembrado, igual à memória
 
 /** Desempenho de quem estuda, lido do log inteiro: tempo por questão e acerto no primeiro contato (por matéria) e quanto a memória estimada
  *  acerta nas revisões. Com poucos dados, cada valor fica perto da média geral. rel: Map u → relevância. */
@@ -93,7 +91,7 @@ export function* simular(cen0, cfg, o, ds) {
   const sorte = (k, n) => SS.rng(k + "|" + n)();                   // mesma sorte em todas as disponibilidades: a diferença entre elas é só o tempo
   const dz = new Map(), desvio = k => { let v = dz.get(k); if (v === undefined) { const r = SS.rng(k + "|z"); dz.set(k, v = Math.sqrt(-2 * Math.log(1 - r())) * Math.cos(2 * Math.PI * r()) * DESVIO); } return v; };
   const gasto = new Map(cfg.mats.map(m => [m.id, 0])); let usado = 0, livre = 0, nDias = 0, nMod = 0, nReal = 0, credito = 0;
-  const peso = new Map(cfg.mats.map(m => [m.id, 0])), QT = cfg.mats.reduce((s, m) => s + (P.QUESTOES_PROVA[m.id] ?? P.QUESTOES_PADRAO), 0);
+  const peso = new Map(cfg.mats.map(m => [m.id, 0])), QT = cfg.mats.reduce((s, m) => s + (P.questoesDe(m.id)), 0);
   const bloco = (e, d) => {
     const id = e.id, b = virt.get(id), c = cen.get(id), s = seg.get(id); let t = 0, nb = 0, ctx = null, porK = null; const orc = e.minutos * 60;
     for (let v = 0; v < 200 && orc - t >= s / 2; v++) {            // como na sessão real, replaneja a cada 5 respostas (sessao.REPLANEJA) com o tempo que resta
@@ -108,8 +106,7 @@ export function* simular(cen0, cfg, o, ds) {
         const est = b.mem.get(it.k) || null, n = est ? est.reps || 1 : 0, p = est ? sig(lgt(cl(M.rNoDia(est, d), 0.02, 0.98)) + ds.ajuste + desvio(it.k)) : sig(lgt(p0.get(id)) + desvio(it.k)), nota = sorte(it.k, n) < p ? 3 : 1;
         b.mem.set(it.k, Object.assign({ k: it.k, materia: id }, M.responder(est, nota, d, { ret: SS.retDe(relU.get(it.k)), variar: it.k })));
         b.resp.push({ u: it.u, k: it.k, d, md: it.tipo === "nova" ? "nova" : "rev", pl: it.pool, r: nota === 1 ? "erro" : "acerto", ms: s * 1000, msc: 0, previsto: true }); t += s;
-        const x = porK.get(it.k), pp = it.pool === "gar" || it.pool === "adi" ? "man" : it.pool; if (x.est ? x.est.ultima !== d : true) x.dias7++; x.est = b.mem.get(it.k); x.ultDia = d; const vs = x.versoes.find(y => y.u === it.u); if (vs) vs.ultDia = d; ctx.usoSemana[pp] += s;
-        if (it.tipo === "nova") { nb++; ctx.novasHoje++; if (it.pool === "rec") ctx.novasHojeRec++; const r = relDe(x.rel); if (ctx.novasSemana[r] != null) ctx.novasSemana[r]++; }
+        SS.responderNoCtx(ctx, porK.get(it.k), it, b.mem.get(it.k), s); if (it.tipo === "nova") nb++;
       }
     }
     if (t) { ult.set(id, d); gasto.set(id, gasto.get(id) + t / 60); usado += t / 60; } return t / 60;
@@ -122,7 +119,7 @@ export function* simular(cen0, cfg, o, ds) {
     while (fila.length && fila[0].dia <= d) { const e = fila.shift(), id = SS.materiaDe(e.k); if (!virt.has(id)) continue; if (e.hip) estimado(id); else { const b = virt.get(id); b.teoria.set(e.k, d); if (b.lib) b.lib.add(e.k); if (b.paus) b.paus = new Set([...b.paus].filter(k => k !== e.k)); nReal++; } }
     // outros módulos que ainda vão entrar, no ritmo informado e na proporção das questões da prova
     if (cfg.modulosSemana && i > 0 && d <= fimT) { credito += cfg.modulosSemana / 7;
-      while (credito >= 1) { credito--; const id = cfg.mats.map(m => m.id).sort((a, b) => peso.get(a) - peso.get(b) || (a < b ? -1 : 1))[0]; peso.set(id, peso.get(id) + QT / (P.QUESTOES_PROVA[id] ?? P.QUESTOES_PADRAO));
+      while (credito >= 1) { credito--; const id = cfg.mats.map(m => m.id).sort((a, b) => peso.get(a) - peso.get(b) || (a < b ? -1 : 1))[0]; peso.set(id, peso.get(id) + QT / (P.questoesDe(id)));
         estimado(id); } }
     if (i % 7 >= (cfg.diasSemana || 6)) { yield i / (cfg.limite - ini + 1); continue; }
     let rest = i ? meta : Math.max(0, meta - (o.feito || 0)); if (rest < 5) continue; nDias++;
