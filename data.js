@@ -3,6 +3,7 @@
 import * as DB from "./db.js";
 import { mergeAlias, migrateV3, today, hash } from "./srs.js";
 import { FEITA } from "./modulos.js";
+import { chave } from "./memoria.js";
 
 export const FORMATOS = { lacunas: "tj-lacunas", correcoes: "tj-correcoes", historico: "tj-historico", backup: "tj-backup", incidencia: "tj-incidencia" };
 // Versão de cada formato que este app conhece (1.2.0: banco de lacunas e backup passam a ter a versão 2; v1 continua aceita)
@@ -221,6 +222,20 @@ function destinoOrfao(o, M, ativos) {
 const snapDe = est => ({ materias: Object.values(est).map(x => x.mat).filter(Boolean), lacunas: Object.values(est).flatMap(x => x.lac), arquivadas: Object.values(est).flatMap(x => x.arq), progresso: Object.values(est).flatMap(x => x.prog), orfaos: Object.values(est).flatMap(x => x.orf) });
 function registrar(t, tipo, resumo) { t.add("registro", { quando: new Date().toISOString(), tipo, resumo }); }
 
+/** 1.2.12: a memória é guardada por conhecimento (núcleo). Quando uma atualização junta uma atividade a outro núcleo e o antigo fica sem nenhuma atividade ativa, a memória antiga é COPIADA para o novo.
+ *  Nunca passa por cima de memória que o novo já tenha, nunca entre gerações, e o registro antigo e as respostas ficam como estão. antes/depois: atividades ativas da matéria. */
+function levarMemoria(t, m, antes, depois, mem) {
+  const por = new Map(antes.map(x => [x.id, x])), vivos = new Set(depois.map(x => chave(m, x))), tem = new Map(mem.map(x => [x.k, x])), vai = new Map();
+  for (const n of depois) {
+    const a = por.get(n.id); if (!a || geracaoDe(a) !== 2 || geracaoDe(n) !== 2) continue;
+    const de = chave(m, a), para = chave(m, n), e = tem.get(de);
+    if (de === para || !e || tem.has(para) || vivos.has(de)) continue;
+    const v = vai.get(para); if (!v || (e.ultima || 0) > (v.ultima || 0)) vai.set(para, e); // dois antigos no mesmo novo: vale o praticado por último
+  }
+  for (const [k, e] of vai) t.put("memoria", Object.assign({}, e, { k }));
+  return vai.size;
+}
+
 /* ---------------- 1. importar banco de lacunas ---------------- */
 export async function planejarLacunas(o, nomeArquivo) {
   if (detectar(o) === FORMATOS.incidencia) throw new Error("Este arquivo é de incidência VUNESP (tj-incidencia). Use Gerenciamento › Incidência VUNESP dos módulos.");
@@ -312,6 +327,8 @@ export async function planejarLacunas(o, nomeArquivo) {
       }
       // 1.2.11: já estava arquivada antes deste arquivo: nada a fazer (o mesmo arquivo, ou um que o contém, pode ser importado de novo)
       if (op.op === "arquivar" && !atual && arqv && est[op.materia].arq.some(x => x.id === op.id)) { plano.ops.pop(); plano.jaArquivadas = (plano.jaArquivadas || 0) + 1; continue; }
+      // 1.2.12: "seExistir": true (banco completo para um aparelho que não se conhece): quem não tem a atividade não tem o que arquivar. Sem a marca, código desconhecido continua sendo erro
+      if (op.op === "arquivar" && !atual && !arqv && op.seExistir === true) { plano.ops.pop(); plano.semEfeito = (plano.semEfeito || 0) + 1; continue; }
       if (op.op === "arquivar") { if (!atual) { X.erros.push(arqv ? "já está arquivada" : "atividade não encontrada"); continue; } X.antes = atual; X.motivo = str(op.motivo, 300) && op.motivo.trim() ? op.motivo : "operação do banco"; S.lac.delete(op.id); S.arq.set(op.id, atual); continue; }
       if (op.op === "restaurar") { if (!arqv) { X.erros.push(atual ? "já está ativa" : "atividade arquivada não encontrada"); continue; } X.antes = arqv; S.arq.delete(op.id); S.lac.set(op.id, arqv); continue; }
     }
@@ -345,8 +362,8 @@ export async function aplicarLacunas(plano) {
   // 1.1.1: os órfãos sem matéria que esta importação pode tocar entram no ponto de recuperação (antes ficavam de fora e se perdiam ao voltar)
   const chavesImport = new Set(ids.flatMap(m => chavesDe(plano.porMateria[m].mat)));
   const snap = snapDe(est); snap.orfaos = snap.orfaos.concat(soltos.filter(x => chavesImport.has(x.app))); snap.novas = await novasDe(ids);
-  const res = { novas: 0, atualizadas: 0, arquivadas: 0, restauradas: 0, progressoAliases: 0, orfaosResolvidos: 0, orfaosEmConflito: 0, opEditadas: 0, opArquivadas: 0, opRestauradas: 0 };
-  await DB.run(["materias", "lacunas", "arquivadas", "progresso", "orfaos", "recuperacao", "registro"], t => {
+  const res = { novas: 0, atualizadas: 0, arquivadas: 0, restauradas: 0, progressoAliases: 0, orfaosResolvidos: 0, orfaosEmConflito: 0, opEditadas: 0, opArquivadas: 0, opRestauradas: 0, memoriasLevadas: 0 };
+  await DB.run(["materias", "lacunas", "arquivadas", "progresso", "orfaos", "memoria", "recuperacao", "registro"], t => {
     pontoRecuperacao(t, `Antes de importar o banco ${plano.arquivo}`, ids, snap);
     for (const m of ids) {
       const P = plano.porMateria[m], E = est[m];
@@ -388,6 +405,13 @@ export async function aplicarLacunas(plano) {
       if (x.op === "editar") { t.put("lacunas", Object.assign({}, x.depois, { uid: u, materia: x.materia, corrigidaEm: agora })); res.opEditadas++; }
       else if (x.op === "arquivar") { t.del("lacunas", u); t.put("arquivadas", Object.assign({}, x.antes, { uid: u, materia: x.materia, arquivadaEm: agora, motivo: x.motivo })); res.opArquivadas++; }
       else if (x.op === "restaurar") { const y = Object.assign({}, x.antes, { uid: u, materia: x.materia }); delete y.arquivadaEm; delete y.motivo; t.del("arquivadas", u); t.put("lacunas", y); res.opRestauradas++; }
+    }
+    for (const m of ids) {
+      const P = plano.porMateria[m], fim = new Map(est[m].lac.map(x => [x.id, x]));
+      P.novas.forEach(x => fim.set(x.id, x)); P.alteradas.forEach(a => { if (a.usar === "arquivo") fim.set(a.nova.id, a.nova); }); P.arquivadasNoAparelho.forEach(a => { if (a.restaurar) fim.set(a.nova.id, a.nova); });
+      if (P.acaoAusentes === "arquivar") P.ausentes.forEach(u => { const L = est[m].lac.find(x => x.uid === u); if (L) fim.delete(L.id); });
+      for (const x of plano.ops) if (!x.erros.length && x.materia === m) { if (x.op === "editar") fim.set(x.id, x.depois); else if (x.op === "arquivar") fim.delete(x.id); else if (x.op === "restaurar") fim.set(x.id, x.antes); }
+      res.memoriasLevadas += levarMemoria(t, m, est[m].lac, [...fim.values()], snap.novas.memoria.filter(x => x.materia === m));
     }
     registrar(t, "importar-lacunas", Object.assign({ arquivo: plano.arquivo, materias: ids, formato: plano.v2 ? 2 : 1 }, res));
   });
@@ -763,10 +787,10 @@ export async function aplicarCorrecoes(plano) {
   if (!ops.length) throw new Error("Nenhuma operação válida para aplicar.");
   const ids = [...new Set(ops.map(p => p.materia))];
   const est = await estadoMaterias(ids);
-  const res = { editadas: 0, adicionadas: 0, arquivadas: 0, restauradas: 0, excluidas: 0, materias: 0, progressoGuardado: 0 };
+  const res = { editadas: 0, adicionadas: 0, arquivadas: 0, restauradas: 0, excluidas: 0, materias: 0, progressoGuardado: 0, memoriasLevadas: 0 };
   const snapC = snapDe(est); snapC.novas = await novasDe(ids);
   const agora = new Date().toISOString();
-  await DB.run(["materias", "lacunas", "arquivadas", "progresso", "orfaos", "recuperacao", "registro"], t => {
+  await DB.run(["materias", "lacunas", "arquivadas", "progresso", "orfaos", "memoria", "recuperacao", "registro"], t => {
     pontoRecuperacao(t, `Antes de aplicar as correções ${plano.arquivo}`, ids, snapC);
     for (const p of ops) {
       const u = uidOf(p.materia, p.id);
@@ -781,6 +805,11 @@ export async function aplicarCorrecoes(plano) {
         if (pr) { t.del("progresso", u); t.add("orfaos", { materia: p.materia, id: p.id, v: toArr(pr), v4: true, motivo: "lacuna excluída", lacuna: p.antes, origem: plano.arquivo, quando: agora }); res.progressoGuardado++; }
         res.excluidas++;
       }
+    }
+    for (const m of ids) {
+      const fim = new Map(est[m].lac.map(x => [x.id, x]));
+      for (const p of ops) if (p.materia === m) { if (p.op === "editar" || p.op === "adicionar") fim.set(p.depois.id, p.depois); else if (p.op === "arquivar" || p.op === "excluir") fim.delete(p.id); else if (p.op === "restaurar") fim.set(p.id, p.antes); }
+      res.memoriasLevadas += levarMemoria(t, m, est[m].lac, [...fim.values()], snapC.novas.memoria.filter(x => x.materia === m));
     }
     registrar(t, "aplicar-correcoes", Object.assign({ arquivo: plano.arquivo, descricao: plano.descricao }, res));
   });
