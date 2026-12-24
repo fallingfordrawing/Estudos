@@ -258,7 +258,6 @@ export function criarQuiz(H) {
       fechar(); iniciar(cfg);
     };
     if ($("fRep")) $("fRep").onclick = () => { const fila = rep.map(x => ({ u: x.u, k: x.k, pool: "man", tipo: "livre" })); fechar(); iniciar({ modo: "repescagem", blocos: [{ materia: "*", fila: SS.embaralharDet(fila, Date.now()) }] }); };
-    H.sessaoEncerrada();
   }
 
   /* ---------- montagem da tela ---------- */

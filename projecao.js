@@ -80,18 +80,18 @@ function moduloNovo(c, id, i, dia) {
  *  cfg: {mats, dia, limite, minDe, ult:Map, diasSemana, entradas: [{k, dia, hip}], fim, depois, modulosSemana}; o: {meta, feito}; ds: desempenho().
  *  1.2.4: entradas = módulos ainda não estudados (reais, ou estimados quando hip); depois = minutos a mais por dia após `fim` (teoria concluída); modulosSemana = outros módulos, desconhecidos, até `fim`. */
 export function* simular(cen0, cfg, o, ds) {
-  const c0 = id => cen0.get(id), ini = cfg.dia, fimT = cfg.fim ?? cfg.limite - P.PADRAO.fimNovasAntes - 7, fila = (cfg.entradas || []).slice(); let meta = o.meta; const cen = new Map(), virt = new Map(), cont = new Map();
+  const ini = cfg.dia, fimT = cfg.fim ?? cfg.limite - P.PADRAO.fimNovasAntes - 7, fila = (cfg.entradas || []).slice(); let meta = o.meta; const cen = new Map(), virt = new Map(), cont = new Map();
   for (const m of cfg.mats) { const c = cen0.get(m.id), mD = c.o.modDe;
     const b = Object.assign({}, c.base, { lacs: c.base.lacs, resp: c.base.resp.slice(), mem: new Map(c.base.mem), teoria: new Map(c.base.teoria), tam: new Map(c.base.tam || []), lib: c.base.lib && new Set(c.base.lib) });
     cen.set(m.id, { m: c.m, base: b, o: Object.assign({}, c.o, { modDe: l => l._mod || mD(l) }), ctx0: c.ctx0 }); virt.set(m.id, b); }
   const relU = new Map(); const esp = new Set(); // esp: do app, ainda sem teoria
-  for (const [id, c] of cen) for (const n of conteudo(c)) { relU.set(n.k, relDe(n.rel)); if (SS.foraDaTeoria(c0(id).base, n.mod, n.k)) esp.add(n.k); }
+  for (const [id, c] of cen) for (const n of conteudo(c)) { relU.set(n.k, relDe(n.rel)); if (SS.foraDaTeoria(cen0.get(id).base, n.mod, n.k)) esp.add(n.k); }
   const aux = SS.historicoMaterias(cen, { mats: cfg.mats, ult: cfg.ult || new Map() }), ult = new Map(aux.ult), ultDe = id => ult.has(id) ? ult.get(id) : null, nuncaDe = id => aux.nuncaDe(id) && !ult.has(id);
   const seg = new Map(cfg.mats.map(m => [m.id, ds.seg(m.id)])), p0 = new Map(cfg.mats.map(m => [m.id, ds.p0(m.id)]));
   const sorte = (k, n) => SS.rng(k + "|" + n)();                   // mesma sorte em todas as disponibilidades: a diferença entre elas é só o tempo
   const dz = new Map(), desvio = k => { let v = dz.get(k); if (v === undefined) { const r = SS.rng(k + "|z"); dz.set(k, v = Math.sqrt(-2 * Math.log(1 - r())) * Math.cos(2 * Math.PI * r()) * DESVIO); } return v; };
-  const gasto = new Map(cfg.mats.map(m => [m.id, 0])); let usado = 0, livre = 0, nDias = 0, nMod = 0, nReal = 0, credito = 0;
-  const peso = new Map(cfg.mats.map(m => [m.id, 0])), QT = cfg.mats.reduce((s, m) => s + (P.questoesDe(m.id)), 0);
+  let usado = 0, livre = 0, nDias = 0, nMod = 0, nReal = 0, credito = 0;
+  const peso = new Map(cfg.mats.map(m => [m.id, 0])), QT = cfg.mats.reduce((s, m) => s + P.questoesDe(m.id), 0);
   const bloco = (e, d) => {
     const id = e.id, b = virt.get(id), c = cen.get(id), s = seg.get(id); let t = 0, nb = 0, ctx = null, porK = null; const orc = e.minutos * 60;
     for (let v = 0; v < 200 && orc - t >= s / 2; v++) {            // como na sessão real, replaneja a cada 5 respostas (sessao.REPLANEJA) com o tempo que resta
@@ -109,7 +109,7 @@ export function* simular(cen0, cfg, o, ds) {
         SS.responderNoCtx(ctx, porK.get(it.k), it, b.mem.get(it.k), s); if (it.tipo === "nova") nb++;
       }
     }
-    if (t) { ult.set(id, d); gasto.set(id, gasto.get(id) + t / 60); usado += t / 60; } return t / 60;
+    if (t) { ult.set(id, d); usado += t / 60; } return t / 60;
   };
   for (let d = ini; d <= cfg.limite; d++) {
     const i = d - ini;
@@ -133,7 +133,7 @@ export function* simular(cen0, cfg, o, ds) {
   const novo = () => ({ total: 0, vistos: 0, antes: 0, praticados: 0, dominados: 0, lembrados: 0, lemMin: 0, lemMax: 0 }), rel = { alta: novo(), media: novo(), baixa: novo() }, futuros = novo(), espera = novo(), mats = new Map(cfg.mats.map(m => [m.id, novo()]));
   const soma = (x, e, k, a) => { x.total++; if (a) x.antes++; if (!e) return; x.vistos++; if (e.reps >= 3) x.praticados++; if (M.dominada(e)) x.dominados++; const q = lgt(cl(M.rNoDia(e, cfg.limite + 1), 0.02, 0.98)) + ds.ajuste + desvio(k); x.lembrados += sig(q); x.lemMin += sig(q - 1.64 * ds.erro); x.lemMax += sig(q + 1.64 * ds.erro); };
   for (const [k, r] of relU) { const id = SS.materiaDe(k.replace("#", ":")), e = virt.get(id).mem.get(k); if (cont.has(k)) { soma(futuros, e, k); soma(rel[r], e, k); } else { const a = !!cen0.get(id).base.mem.get(k); soma(rel[r], e, k, a); if (esp.has(k)) soma(espera, e, k); } if (r !== "baixa") soma(mats.get(id), e, k, false); }
-  return { meta: o.meta, rel, futuros, espera, mats, modulos: nMod, liberados: nReal, usado, livre, dias: nDias, disponivel: usado + livre, gasto };
+  return { meta: o.meta, rel, futuros, espera, mats, modulos: nMod, liberados: nReal, usado, livre, dias: nDias };
 }
 /** Fração apresentada até a prova, somando as relevâncias pedidas. */
 export const fracao = (r, rels) => { const t = rels.reduce((s, k) => s + r.rel[k].total, 0); return t ? rels.reduce((s, k) => s + r.rel[k].vistos, 0) / t : 1; };

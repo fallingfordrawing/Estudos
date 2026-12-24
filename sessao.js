@@ -273,7 +273,6 @@ export function gravarResposta(s, a = s.atual) {
 export const apagarSessao = () => enfileirar(() => DB.run(["meta"], t => t.del("meta", CHAVE)));
 export const lerSessao = () => DB.getMeta(CHAVE, null);
 /** Respostas sem memória (treino livre e repescagem não passam por aqui para a memória): um registro simples no log. */
-export const registrarLivre = row => DB.run(["respostas", "meta"], t => t.add("respostas", row));
 
 /* ---------- resumo do dia (só tempo e matérias: nada de erros ou percentuais) ---------- */
 export async function resumoDoDia(dia = today()) {

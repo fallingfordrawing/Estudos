@@ -7,7 +7,6 @@ import { FEITA } from "./modulos.js";
 export const FORMATOS = { lacunas: "tj-lacunas", correcoes: "tj-correcoes", historico: "tj-historico", backup: "tj-backup", incidencia: "tj-incidencia" };
 // Versão de cada formato que este app conhece (1.2.0: banco de lacunas e backup passam a ter a versão 2; v1 continua aceita)
 export const VF = { lacunas: 2, correcoes: 1, historico: 1, backup: 2, indice: 1, incidencia: 1 };
-export const VERSAO_FORMATO = 1; // formatos que continuam na versão 1 (histórico, correções, índice)
 const MAX_TXT = 6000;
 const RX_MAT = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const RX_ID = /^[a-z0-9]{1,16}$/;
@@ -232,7 +231,7 @@ export async function planejarLacunas(o, nomeArquivo) {
   const est = await estadoMaterias(ids);
   const plano = { tipo: "lacunas", arquivo: nomeArquivo || "", v2, porMateria: {}, invalidas: [], duplicadasNoArquivo: [], ops: [] };
   const vistos = new Map();
-  for (const m of ids) plano.porMateria[m] = { id: m, nome: mats[m].nome, nova: !est[m].mat, novas: [], iguais: 0, alteradas: [], arquivadasNoAparelho: [], ausentes: [], possiveisDuplicatas: [], orfaosResolviveis: 0, mat: null };
+  for (const m of ids) plano.porMateria[m] = { id: m, nome: mats[m].nome, nova: !est[m].mat, novas: [], iguais: 0, alteradas: [], arquivadasNoAparelho: [], ausentes: [], possiveisDuplicatas: [], mat: null };
   o.lacunas.forEach((L, i) => {
     const m = L && L.materia;
     if (!mats[m]) { plano.invalidas.push({ i, id: L && L.id, materia: m, erros: [`matéria ${m} não está no arquivo`] }); return; }
@@ -265,7 +264,6 @@ export async function planejarLacunas(o, nomeArquivo) {
     P.ausentes = E.lac.filter(x => !noArquivo.has(x.id)).map(x => x.uid);
     P.acaoAusentes = "manter";
     P.doArquivo = Object.assign(limpaMat(mats[m]), { imagens: imgsM }); P.mat = mesclarMat(E.mat, P.doArquivo);
-    P.orfaosResolviveis = E.orf.length;
     // proteção entre gerações: atividades da geração 2 nunca recebem progresso do sistema anterior (aliases/MIG2, órfãos)
     const ger = new Map(E.lac.concat(E.arq).map(x => [x.id, geracaoDe(x)]));
     for (const [u, L] of vistos) if (u.startsWith(m + ":") && !plano.invalidas.some(x => x.materia === m && x.id === L.id)) ger.set(L.id, geracaoDe(L));
@@ -414,10 +412,10 @@ async function lerHistorico(o) {
   } else if (fmt === FORMATOS.historico) {
     if ((o.versaoFormato || 0) > VF.historico) throw new Error("Histórico de uma versão mais nova do app. Atualize o app antes.");
     if (!o.materias || typeof o.materias !== "object") throw new Error("Histórico sem matérias.");
-    for (const [m, g] of Object.entries(o.materias)) { if (!g || typeof g.it !== "object") continue; grupos.push({ materia: mats.some(x => x.id === m) ? m : null, app: (g.legado && g.legado.chaveArtefato) || "", materiaArquivo: m, nome: g.nome || m, exportado: o.exportadoEm || null, it: g.it, v3: false }); }
+    for (const [m, g] of Object.entries(o.materias)) { if (!g || typeof g.it !== "object") continue; grupos.push({ materia: mats.some(x => x.id === m) ? m : null, app: (g.legado && g.legado.chaveArtefato) || "", nome: g.nome || m, exportado: o.exportadoEm || null, it: g.it, v3: false }); }
   } else if (fmt === FORMATOS.backup) {
     const by = {}; (o.progresso || []).forEach(r => { if (r && r.materia && r.id) (by[r.materia] = by[r.materia] || {})[r.id] = [r.s, r.p, r.due, r.ok, r.err]; });
-    for (const [m, it] of Object.entries(by)) grupos.push({ materia: mats.some(x => x.id === m) ? m : null, app: "", materiaArquivo: m, nome: m, exportado: o.criadoEm || null, it, v3: false });
+    for (const [m, it] of Object.entries(by)) grupos.push({ materia: mats.some(x => x.id === m) ? m : null, app: "", nome: m, exportado: o.criadoEm || null, it, v3: false });
   } else throw new Error("Este arquivo não é um histórico reconhecido.");
   return { grupos, mats };
 }
@@ -699,7 +697,7 @@ export async function aplicarIncidencia(plano) {
 const OPS = ["editar", "adicionar", "arquivar", "restaurar", "excluir", "editar-materia"];
 export async function planejarCorrecoes(o, nomeArquivo) {
   if (detectar(o) !== FORMATOS.correcoes) throw new Error("Este arquivo não é um arquivo de correções (formato tj-correcoes).");
-  if ((o.versaoFormato || 0) > VERSAO_FORMATO) throw new Error("Correções feitas para uma versão mais nova do app. Atualize o app antes.");
+  if ((o.versaoFormato || 0) > VF.correcoes) throw new Error("Correções feitas para uma versão mais nova do app. Atualize o app antes.");
   if (!Array.isArray(o.operacoes) || !o.operacoes.length) throw new Error("Nenhuma operação no arquivo.");
   const mats = new Map((await DB.getAll("materias")).map(m => [m.id, m]));
   const cache = {};
@@ -789,7 +787,7 @@ export async function verificarIntegridade() {
   const [mats, lac, arq, prog, orf] = await Promise.all(["materias", "lacunas", "arquivadas", "progresso", "orfaos"].map(s => DB.getAll(s)));
   const M = new Map(mats.map(m => [m.id, m]));
   const problemas = [];
-  const add = (tipo, txt, reparo) => problemas.push({ tipo, txt, reparo });
+  const add = (tipo, txt) => problemas.push({ tipo, txt });
   mats.forEach(m => { const e = validarMateria(m); if (e.length) add("materia", `Matéria ${m.id}: ${e.join("; ")}`); });
   const existe = new Set();
   for (const [lista, nome] of [[lac, "Lacuna"], [arq, "Arquivada"]]) for (const L of lista) {
@@ -803,12 +801,10 @@ export async function verificarIntegridade() {
   arq.forEach(L => { if (ativos.has(L.uid)) add("lacuna", `${L.uid} está ativa e arquivada ao mesmo tempo`); });
   const semLacuna = [];
   prog.forEach(r => { if (!valido(toArr(r)) || r.uid !== uidOf(r.materia, r.id)) add("progresso", `Progresso ${r.uid}: valores inválidos`); if (!existe.has(r.uid)) semLacuna.push(r); });
-  if (semLacuna.length) add("progresso", `${semLacuna.length} registros de progresso sem lacuna correspondente`, "orfanizar");
-  const est = navigator.storage && navigator.storage.estimate ? await navigator.storage.estimate().catch(() => null) : null;
-  const persist = navigator.storage && navigator.storage.persisted ? await navigator.storage.persisted().catch(() => null) : null;
+  if (semLacuna.length) add("progresso", `${semLacuna.length} registros de progresso sem lacuna correspondente`);
   const novas = await Promise.all(DB.STORES_NOVAS.map(s => DB.count(s)));
   const contagem = { materias: mats.length, lacunas: lac.length, arquivadas: arq.length, progresso: prog.length, orfaos: orf.length }; DB.STORES_NOVAS.forEach((s, i) => { contagem[s] = novas[i]; });
-  return { problemas, contagem, semLacuna, armazenamento: est, persistente: persist, verificadoEm: new Date().toISOString() };
+  return { problemas, contagem, semLacuna };
 }
 export async function orfanizarSemLacuna(regs) {
   const agora = new Date().toISOString();

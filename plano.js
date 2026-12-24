@@ -170,7 +170,7 @@ export function planejarSessao(ctx) {
   const { dia, limite } = ctx, B = ctx.minutos * 60, seg = ctx.segResp;
   const custo = n => seg * fatorTam(n.tam, P.tamRef);
   const per = periodo(dia, limite), q = P.cotas[per];
-  const ativos = ctx.nucleos.filter(n => n.ativo !== false);
+  const ativos = ctx.nucleos;
   const porta = portaNovas(ctx, ativos, P);
   const fimNovas = limite != null && dia > limite - P.fimNovasAntes;
   const consolidacao = limite != null && limite - dia < P.diasConsolidacao;
@@ -283,7 +283,7 @@ export function planejarSessao(ctx) {
  */
 export function estimarCobertura(ctx) {
   const P = { ...PADRAO, ...(ctx.params || {}) };
-  const ativos = ctx.nucleos.filter(n => n.ativo !== false);
+  const ativos = ctx.nucleos;
   const nunca = { alta: 0, media: 0, baixa: 0 }; for (const n of ativos) if (!n.est) nunca[relDe(n)]++;
   if (ctx.limite == null) return { cabem: null, nunca, cobertura: null };
   const semanas = Math.max(0, (ctx.limite - P.fimNovasAntes - ctx.dia) / 7);

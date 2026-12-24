@@ -90,11 +90,10 @@ function makeSession(ctx) {
   const st = { Q: [], i: 0, hit: 0, done: false, missed: [], rest: [], streak: 0, best: 0, roundN: 0, retry: false, atmr: null };
   const sizeK = "pref:" + ctx.key + ":size", autoK = "pref:" + ctx.key + ":auto";
   let SIZE = PREF.has(sizeK) ? PREF.get(sizeK) : 15, AUTO = PREF.has(autoK) ? PREF.get(autoK) : true;
-  const setP = (k, v) => { PREF.set(k, v); DB.setMeta(k, v).catch(() => {}); };
   const drawOpts = () => {
     $("opts").innerHTML = `<span>Rodada:</span>` + [10, 15, 25, 0].map(n => `<button class="${SIZE === n ? "on" : ""}" data-n="${n}">${n || "Tudo"}</button>`).join("") + `<span style="margin-left:8px">Acertou:</span><button class="${AUTO ? "on" : ""}" id="oAuto">${AUTO ? "avança sozinho" : "espera o toque"}</button>`;
-    $("opts").querySelectorAll("[data-n]").forEach(b => b.onclick = () => { SIZE = +b.dataset.n; setP(sizeK, SIZE); drawOpts(); start(); });
-    $("oAuto").onclick = () => { AUTO = !AUTO; setP(autoK, AUTO); drawOpts(); };
+    $("opts").querySelectorAll("[data-n]").forEach(b => b.onclick = () => { SIZE = +b.dataset.n; setPref(sizeK, SIZE); drawOpts(); start(); });
+    $("oAuto").onclick = () => { AUTO = !AUTO; setPref(autoK, AUTO); drawOpts(); };
   };
   const start = () => { st.retry = false; st.roundN = 1; begin(ctx.list()); };
   const begin = L => { clearTimeout(st.atmr); const n = SIZE && L.length > SIZE ? SIZE : L.length; st.Q = L.slice(0, n); st.rest = L.slice(n); st.i = 0; st.hit = 0; st.missed = []; st.streak = 0; show(); };
@@ -221,7 +220,7 @@ async function viewMateria(m) {
 }
 
 /* ================= revisão de várias matérias ================= */
-async function viewMulti(ids, modo) {
+async function viewMulti(ids) {
   ids = ids.filter(m => MATS.has(m)); if (!ids.length) return go({ v: "home" });
   const vale = H.tela(), all = (await Promise.all(ids.map(cardsOf))).flat(); if (!vale()) return;
   setTop(ids.length === MATS.size ? "Revisão geral" : `Revisão de ${plural(ids.length, "matéria", "matérias")}`, true);
@@ -505,7 +504,7 @@ function setPref(k, v) { PREF.set(k, v); DB.setMeta(k, v).catch(() => {}); if (k
 let TELA = 0;
 const H = {
   $, esc, fmt, MATS, PREF, G2N, FS: FS_OPCOES, get ACTIVE() { return ACTIVE; },
-  go: r => go(r), banners: o => banners(o), bannerBackup: () => bannerBackup(), bindBanners: () => bindBanners(), setPref, aviso: h => aviso(h),
+  go, banners, bannerBackup, bindBanners, setPref, aviso,
   limite: () => { const d = SS.diaDeISO(PREF.get("pref:prova") || ""); return d == null || d < S.today() ? null : d - 1; }, // véspera da prova; data que já passou = sem data (ritmo normal, como a tela Plano diz)
   tela: () => { const n = ++TELA; return () => n === TELA; }, // 1.2.9: cada tela pede a vez ao começar; depois de esperar dados, só desenha se nada mais novo abriu
   MODN, EST, liberado: k => MO.liberado(EST.get(k), S.today()),
@@ -517,7 +516,7 @@ const H = {
   desfazerTeoria: async (ks, ant) => { await MO.restaurar(ks, ant); await H.teoriaMudou(ks); },
   teoriaMudou: async ks => { await lerEstudos(); await SS.ajustarSessao(modDe, H.liberado, ks); },
   respostaGravada: () => { respostasDesdeBackup++; DB.setMeta("respostasDesdeBackup", respostasDesdeBackup).catch(() => {}); },
-  sair: () => go({ v: "home" }), sessaoEncerrada: () => {}, planoHoje: async () => { const p = await montarPlano(H); return p && p.hoje; },
+  sair: () => go({ v: "home" }), planoHoje: async () => { const p = await montarPlano(H); return p && p.hoje; },
   iniciarSessao: cfg => { const g = SS.registrarInicio(PREF.get(SS.CHAVE_DIA), cfg, S.today()); if (g) setPref(SS.CHAVE_DIA, g); H.tela(); return QZ.iniciar(cfg); }, retomarSessao: snap => { H.tela(); return QZ.retomarSessao(snap); }
 };
 const QZ = criarQuiz(H);
@@ -530,7 +529,7 @@ async function go(r) {
   route = r; const vale = H.tela(); window.scrollTo(0, 0);
   document.querySelectorAll(".tabs button").forEach(b => b.classList.toggle("on", b.dataset.v === (r.v === "mat" || r.v === "multi" ? "home" : r.v)));
   try {
-    if (r.v === "home") await viewHome(); else if (r.v === "plano") { SESSION = null; setTop("Plano", false); await viewPlano(H, r.abrir); try { await EU.planoCobertura(H, vale); } catch (e) {} } else if (r.v === "mat") await viewMateria(r.m); else if (r.v === "multi") await viewMulti(r.ids, r.modo);
+    if (r.v === "home") await viewHome(); else if (r.v === "plano") { SESSION = null; setTop("Plano", false); await viewPlano(H, r.abrir); try { await EU.planoCobertura(H, vale); } catch (e) {} } else if (r.v === "mat") await viewMateria(r.m); else if (r.v === "multi") await viewMulti(r.ids);
     else if (r.v === "modulos") { SESSION = null; setTop("Módulos", false); await viewModulos(H, r); }
     else if (r.v === "stats") await viewStats(); else if (r.v === "manage") await viewManage(r.open);
   } catch (e) { if (route !== r || QZ.ativa) return console.error(e); $("view").innerHTML = `<div class="banner err"><b>Erro ao abrir esta tela.</b>${esc(e && e.message || e)}</div>`; console.error(e); }
