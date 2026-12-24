@@ -10,7 +10,7 @@ import * as EU from "./estatui.js";
 import * as MO from "./modulos.js";
 import { viewModulos, cronogramaHTML, cronogramaTexto, importarCronograma } from "./modulosui.js";
 
-export const APP_VERSION = "1.2.11";
+export const APP_VERSION = "1.2.12";
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const fmt = s => esc(s).replace(/\*\*(.+?)\*\*/g, "<mark>$1</mark>").replace(/\n/g, "<br>");
@@ -369,6 +369,7 @@ async function planLacunas(fs) {
     if (p.invalidas.length) h += `<div class="banner err"><b>${p.invalidas.length} lacunas com erro não serão importadas:</b></div>` + listaCurta(p.invalidas, x => `<p><span class="mono">${esc(x.materia)}:${esc(x.id)}</span> — ${esc(x.erros.join("; "))}</p>`);
     if (p.duplicadasNoArquivo.length) h += `<p class="er">${p.duplicadasNoArquivo.length} lacunas aparecem repetidas no arquivo; só a primeira será usada.</p>`;
     if (p.ops.length) h += `<p><b>Operações do arquivo</b> (${p.ops.length - p.opsComErro} de ${p.ops.length} válidas; aplicadas juntas com a importação):</p>` + listaCurta(p.ops, x => `<p class="${x.erros.length ? "er" : ""}"><b>${esc(x.op || "?")}</b> <span class="mono">${esc(x.materia || "")}:${esc(x.id || "")}</span> ${x.erros.length ? "— " + esc(x.erros.join("; ")) : x.op === "editar" ? "— muda " + esc(x.campos.join(", ") || "nada") : x.antes ? "— " + esc(String(x.antes.enunciado || "").slice(0, 120)) : ""}</p>`, 300);
+    if (p.jaArquivadas || p.semEfeito) h += `<p class="hint">Retiradas de atividades antigas que não mudam nada neste aparelho: ${(p.jaArquivadas || 0) + (p.semEfeito || 0)} (já arquivadas ou inexistentes aqui).</p>`;
     if (p.opsComErro) h += `<div class="banner err"><b>Há operações com erro: este arquivo não pode ser importado.</b>Nada será gravado até o arquivo ser corrigido.</div>`;
     if (X.exigeBackup(p) && !p.backupHoje) h += `<div class="banner err"><b>Faça um backup completo hoje antes desta importação.</b>Ela traz atividades do sistema novo ou arquiva atividades. Vá em Gerenciamento › Backup completo, salve o arquivo e confira se ele apareceu em Arquivos/iCloud. Depois escolha este arquivo de novo.</div>`;
   });
@@ -381,7 +382,7 @@ async function planLacunas(fs) {
   if ($("lacNo")) $("lacNo").onclick = () => out.innerHTML = "";
   if ($("lacGo")) $("lacGo").onclick = e => ocupado(e.target, async () => {
     let r = "";
-    for (const p of planos) { try { const x = await X.aplicarLacunas(p); r += `<p class="ok">${esc(p.arquivo)}: ${x.novas} novas, ${x.atualizadas} atualizadas, ${x.restauradas} restauradas, ${x.arquivadas} arquivadas${x.progressoAliases ? `, ${x.progressoAliases} progressos migrados de códigos antigos` : ""}${x.orfaosResolvidos ? `, ${x.orfaosResolvidos} registros órfãos reencontrados` : ""}${x.orfaosEmConflito ? `, <span class="er">${x.orfaosEmConflito} órfãos em conflito (resolva em Registros órfãos)</span>` : ""}${x.opEditadas + x.opArquivadas + x.opRestauradas ? `; operações: ${x.opEditadas} editadas, ${x.opArquivadas} arquivadas, ${x.opRestauradas} restauradas` : ""}.</p>`; } catch (e) { r += `<p class="er">${esc(p.arquivo)}: nada foi gravado — ${esc(e.message)}</p>`; } }
+    for (const p of planos) { try { const x = await X.aplicarLacunas(p); r += `<p class="ok">${esc(p.arquivo)}: ${x.novas} novas, ${x.atualizadas} atualizadas, ${x.restauradas} restauradas, ${x.arquivadas} arquivadas${x.progressoAliases ? `, ${x.progressoAliases} progressos migrados de códigos antigos` : ""}${x.orfaosResolvidos ? `, ${x.orfaosResolvidos} registros órfãos reencontrados` : ""}${x.orfaosEmConflito ? `, <span class="er">${x.orfaosEmConflito} órfãos em conflito (resolva em Registros órfãos)</span>` : ""}${x.memoriasLevadas ? `, estudo anterior levado junto em ${x.memoriasLevadas}` : ""}${x.opEditadas + x.opArquivadas + x.opRestauradas ? `; operações: ${x.opEditadas} editadas, ${x.opArquivadas} arquivadas, ${x.opRestauradas} restauradas` : ""}.</p>`; } catch (e) { r += `<p class="er">${esc(p.arquivo)}: nada foi gravado — ${esc(e.message)}</p>`; } }
     await loadAll(); pedirPersist(); out.innerHTML = r;
   });
 }
