@@ -10,7 +10,7 @@ import * as EU from "./estatui.js";
 import * as MO from "./modulos.js";
 import { viewModulos, cronogramaHTML, importarCronograma } from "./modulosui.js";
 
-export const APP_VERSION = "1.2.8";
+export const APP_VERSION = "1.2.9";
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const fmt = s => esc(s).replace(/\*\*(.+?)\*\*/g, "<mark>$1</mark>").replace(/\n/g, "<br>");
@@ -180,7 +180,7 @@ const recomecar = sess => { sess.start(); $("count").scrollIntoView({ behavior: 
 /* ================= tela de uma matéria ================= */
 async function viewMateria(m) {
   const M = MATS.get(m); if (!M) return go({ v: "home" });
-  const D = await cardsOf(m);
+  const vale = H.tela(), D = await cardsOf(m); if (!vale()) return;
   const F = { kind: "all", mod: "all", tema: "all", art: "all", part: "all" };
   setTop(M.nome, true);
   $("view").innerHTML = `<div class="banner err" id="saveErr" hidden></div><div class="panel">${STATS_HTML}${MODES_HTML}</div><div class="panel"><div class="ph"><h2>Módulos</h2></div><div class="mods" id="mods"></div></div>` + STUDY_HTML;
@@ -223,7 +223,7 @@ async function viewMateria(m) {
 /* ================= revisão de várias matérias ================= */
 async function viewMulti(ids, modo) {
   ids = ids.filter(m => MATS.has(m)); if (!ids.length) return go({ v: "home" });
-  const all = (await Promise.all(ids.map(cardsOf))).flat();
+  const vale = H.tela(), all = (await Promise.all(ids.map(cardsOf))).flat(); if (!vale()) return;
   setTop(ids.length === MATS.size ? "Revisão geral" : `Revisão de ${plural(ids.length, "matéria", "matérias")}`, true);
   $("view").innerHTML = `<div class="banner err" id="saveErr" hidden></div><div class="panel">${STATS_HTML}${MODES_HTML}<p class="next">Matérias: ${ids.map(m => esc(MATS.get(m).nome)).join(" · ")}.</p></div>` + STUDY_HTML;
   $("kinds").hidden = true;
@@ -256,9 +256,10 @@ function viewHome() { SESSION = null; setTop("Estudos TJ-SP", false); return vie
 
 /* ================= estatísticas ================= */
 async function viewStats() {
-  SESSION = null; setTop("Estatísticas", false);
+  SESSION = null; setTop("Estatísticas", false); const vale = H.tela();
   if (!MATS.size) { $("view").innerHTML = `<div class="box"><p>Importe as lacunas primeiro (Gerenciamento).</p></div>`; return; }
   let novo = "", DD = null; try { DD = await EU.carregar(H); novo = await EU.viewEstat(H, DD); } catch (e) { DD = null; novo = `<div class="box"><p>Não foi possível calcular as estatísticas agora. Suas respostas continuam guardadas.</p></div>`; console.error(e); }
+  if (!vale()) return;
   $("view").innerHTML = novo;
   if (DD) EU.ligar(H, DD);
 }
@@ -323,8 +324,8 @@ async function viewManage(open) {
   $("btCro").onclick = () => pegarArquivos(false, fs => { if (importarCronograma(H, fs[0], $("croOut"))) { const c = PREF.get(MO.CRONO); $("croSt").textContent = `Guardado: ${c.nome || "cronograma"} · ${plural(c.semanas.length, "semana", "semanas")}, ${plural(c.semanas.flat().length, "módulo", "módulos")}.`; } });
   if ($("btCroX")) $("btCroX").onclick = () => { setPref(MO.CRONO, null); go({ v: "manage", open: "crono" }); };
   $("btHist").onclick = () => pegarArquivos(true, fs => planHist(fs));
-  $("btHistEx").onclick = e => ocupado(e.target, async () => { const m = $("selHist").value; const o = await X.exportarHistorico(m || null); const nome = `historico-${m || "todas"}-${stamp()}.json`; oferecer($("histExOut"), nome, o, m ? null : () => marcarBackup(false)); });
-  $("btBk").onclick = e => ocupado(e.target, async () => { const o = await X.criarBackup(APP_VERSION); oferecer($("bkOut"), `backup-estudos-tj-${stamp()}.json`, o, () => marcarBackup(true)); });
+  $("btHistEx").onclick = e => ocupado(e.target, async () => { const m = $("selHist").value; const o = await X.exportarHistorico(m || null); const nome = `historico-${m || "todas"}-${stamp()}.json`; oferecer($("histExOut"), nome, o); }); // o histórico não leva os dados do sistema novo: não conta como backup
+  $("btBk").onclick = e => ocupado(e.target, async () => { const o = await X.criarBackup(APP_VERSION); oferecer($("bkOut"), `backup-estudos-tj-${stamp()}.json`, o, marcarBackup); });
   $("btIdx").onclick = e => ocupado(e.target, async () => { const o = await X.gerarIndice(APP_VERSION, S.partOf); oferecer($("idxOut"), "INDICE_LACUNAS.json", o); });
   $("btBkR").onclick = () => pegarArquivos(false, fs => planBackup(fs[0]));
   $("btCor").onclick = () => pegarArquivos(false, fs => planCor(fs[0]));
@@ -333,7 +334,7 @@ async function viewManage(open) {
   $("btUpd").onclick = async () => { $("updOut").innerHTML = "<p>Procurando…</p>"; try { const r = await navigator.serviceWorker.getRegistration(); if (r) await r.update(); setTimeout(updInfo, 1500); } catch (e) { $("updOut").innerHTML = `<p>Não consegui procurar agora (sem internet?).</p>`; } };
   $("btReset").onclick = e => ocupado(e.target, async () => { if ($("txReset").value.trim() !== "APAGAR") { $("resetOut").innerHTML = `<p class="er">Digite APAGAR para confirmar.</p>`; return; } await X.apagarConteudo(); await loadAll(); $("resetOut").innerHTML = `<p class="ok">Conteúdo apagado. Se foi engano, use Pontos de recuperação.</p>`; });
 }
-async function marcarBackup(completo) { const v = new Date().toISOString(); respostasDesdeBackup = 0; PREF.set("ultimoBackup", v); await DB.run(["meta"], t => { t.put("meta", { k: "ultimoBackup", v }); t.put("meta", { k: "respostasDesdeBackup", v: 0 }); if (completo) t.put("meta", { k: "ultimoBackupCompleto", v }); }).catch(() => {}); }
+async function marcarBackup() { const v = new Date().toISOString(); respostasDesdeBackup = 0; PREF.set("ultimoBackup", v); await DB.run(["meta"], t => { t.put("meta", { k: "ultimoBackup", v }); t.put("meta", { k: "respostasDesdeBackup", v: 0 }); t.put("meta", { k: "ultimoBackupCompleto", v }); }).catch(() => {}); }
 async function armazInfo(pedido) {
   const el = $("armazOut"); if (!el) return;
   const est = navigator.storage && navigator.storage.estimate ? await navigator.storage.estimate().catch(() => null) : null;
@@ -501,10 +502,12 @@ function aplicarAparencia() {
 function setPref(k, v) { PREF.set(k, v); DB.setMeta(k, v).catch(() => {}); if (k === "pref:tema" || k === "pref:fs") aplicarAparencia(); }
 
 /* ---- ligação com os módulos da 4.4 (início, plano, quiz) ---- */
+let TELA = 0;
 const H = {
   $, esc, fmt, MATS, PREF, G2N, FS: FS_OPCOES, get ACTIVE() { return ACTIVE; },
   go: r => go(r), banners: o => banners(o), bannerBackup: () => bannerBackup(), bindBanners: () => bindBanners(), setPref, aviso: h => aviso(h),
-  limite: () => { const d = SS.diaDeISO(PREF.get("pref:prova") || ""); return d == null ? null : d - 1; }, // véspera da prova
+  limite: () => { const d = SS.diaDeISO(PREF.get("pref:prova") || ""); return d == null || d < S.today() ? null : d - 1; }, // véspera da prova; data que já passou = sem data (ritmo normal, como a tela Plano diz)
+  tela: () => { const n = ++TELA; return () => n === TELA; }, // 1.2.9: cada tela pede a vez ao começar; depois de esperar dados, só desenha se nada mais novo abriu
   MODN, EST, liberado: k => MO.liberado(EST.get(k), S.today()),
   /** Matérias com pelo menos um módulo liberado: só elas entram em planos, sessões e recomendações. */
   matsLiberadas: () => { const ok = new Set(); for (const k of MODN.keys()) if (H.liberado(k)) ok.add(k.slice(0, k.indexOf(":"))); return [...MATS.values()].filter(M => ok.has(M.id)); },
@@ -515,7 +518,7 @@ const H = {
   teoriaMudou: async ks => { await lerEstudos(); await SS.ajustarSessao(l => { const M = MATS.get(l.materia), a = M && M._ass.get(l.assunto); return a ? a.modulo : null; }, H.liberado, ks); },
   respostaGravada: () => { respostasDesdeBackup++; DB.setMeta("respostasDesdeBackup", respostasDesdeBackup).catch(() => {}); },
   sair: () => go({ v: "home" }), sessaoEncerrada: () => {}, planoHoje: async () => { const p = await montarPlano(H); return p && p.hoje; },
-  iniciarSessao: cfg => { const g = SS.registrarInicio(PREF.get(SS.CHAVE_DIA), cfg, S.today()); if (g) setPref(SS.CHAVE_DIA, g); return QZ.iniciar(cfg); }, retomarSessao: snap => QZ.retomarSessao(snap)
+  iniciarSessao: cfg => { const g = SS.registrarInicio(PREF.get(SS.CHAVE_DIA), cfg, S.today()); if (g) setPref(SS.CHAVE_DIA, g); H.tela(); return QZ.iniciar(cfg); }, retomarSessao: snap => { H.tela(); return QZ.retomarSessao(snap); }
 };
 const QZ = criarQuiz(H);
 
@@ -524,14 +527,14 @@ function setTop(t, back) { $("ttl").textContent = t; $("back").hidden = !back; d
 async function go(r) {
   if (SESSION) SESSION.cancelAuto();
   if (QZ.ativa) QZ.fechar();
-  route = r; window.scrollTo(0, 0);
+  route = r; const vale = H.tela(); window.scrollTo(0, 0);
   document.querySelectorAll(".tabs button").forEach(b => b.classList.toggle("on", b.dataset.v === (r.v === "mat" || r.v === "multi" ? "home" : r.v)));
   try {
-    if (r.v === "home") await viewHome(); else if (r.v === "plano") { SESSION = null; setTop("Plano", false); await viewPlano(H, r.abrir); try { await EU.planoCobertura(H); } catch (e) {} } else if (r.v === "mat") await viewMateria(r.m); else if (r.v === "multi") await viewMulti(r.ids, r.modo);
+    if (r.v === "home") await viewHome(); else if (r.v === "plano") { SESSION = null; setTop("Plano", false); await viewPlano(H, r.abrir); try { await EU.planoCobertura(H, vale); } catch (e) {} } else if (r.v === "mat") await viewMateria(r.m); else if (r.v === "multi") await viewMulti(r.ids, r.modo);
     else if (r.v === "modulos") { SESSION = null; setTop("Módulos", false); await viewModulos(H, r); }
     else if (r.v === "stats") await viewStats(); else if (r.v === "manage") await viewManage(r.open);
-  } catch (e) { $("view").innerHTML = `<div class="banner err"><b>Erro ao abrir esta tela.</b>${esc(e && e.message || e)}</div>`; console.error(e); }
-  if (route === r) window.scrollTo(0, 0);
+  } catch (e) { if (route !== r || QZ.ativa) return console.error(e); $("view").innerHTML = `<div class="banner err"><b>Erro ao abrir esta tela.</b>${esc(e && e.message || e)}</div>`; console.error(e); }
+  if (route === r && !QZ.ativa) window.scrollTo(0, 0);
 }
 function netInfo() { const n = $("net"); n.textContent = navigator.onLine ? "online" : "offline"; n.classList.toggle("off", !navigator.onLine); }
 

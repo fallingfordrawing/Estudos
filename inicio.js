@@ -95,6 +95,7 @@ export function editorDia(H, el, d, mats, pronto) {
 }
 
 export async function viewInicio(H) {
+  const vale = H.tela();
   const { $, esc, MATS, PREF, G2N } = H, plural = (n, a, b) => `${n} ${n === 1 ? a : b}`;
   const algumG2 = [...G2N.values()].some(n => n > 0), mats2 = H.matsLiberadas(), temG2 = mats2.length > 0; // 1.2.4: só matérias com módulo já estudado
   if (!MATS.size) {
@@ -140,6 +141,7 @@ export async function viewInicio(H) {
   h += `<div class="box" id="pk" hidden></div>`;
   const antigas = [...MATS.values()].map(M => [M, (H.ACTIVE.get(M.id) || new Set()).size]).filter(x => x[1] > 0);
   if (antigas.length) h += `<details class="box" id="dAnt" ${!algumG2 ? "open" : ""}><summary>Treino livre · sistema anterior</summary><p class="hint">Atividades antigas ficam só aqui, sem memória nova e sem agenda.</p><div class="mats">${antigas.map(([M, n]) => `<button class="mat" data-m="${esc(M.id)}"><span class="mn">${esc(M.nome)}</span><span class="ms"><span><b>${n}</b> atividades</span></span></button>`).join("")}</div><div class="hrow"><button id="hAnt">Todas juntas, embaralhadas</button></div></details>`;
+  if (!vale()) return;
   $("view").innerHTML = h; H.bindBanners(); ligarTeoria(H, () => viewInicio(H));
   const q = s => $("view").querySelector(s), blocos = L => blocosDe(L, minDe), opc = { ordem, minDe, cen, concl, adicional };
   if (q("#hCont")) q("#hCont").onclick = () => H.retomarSessao(snap);
@@ -199,18 +201,23 @@ function painel(H, { ordem, minDe, cen, concl, adicional }, pre) {
       div.hidden = false;
     });
     box.querySelector("#pkGo").onclick = comecar;
-    if (pre) { const row = box.querySelector(`.pkm[data-m="${pre.materia}"]`); pre = null; if (row) { row.querySelector(".pkx").checked = true; row.querySelector(".pkb").click(); } }
+    if (pre) { // vindo do cartão da sugestão: matéria, tempo e módulos já marcados (o clique lê `pre`, então só depois ele é esquecido)
+      const row = box.querySelector(`.pkm[data-m="${pre.materia}"]`), v = row && row.querySelector(".pkv");
+      if (v && modo === "tempo") v.value = v.dataset.sug = pre.minutos;
+      if (row) { row.querySelector(".pkx").checked = true; row.querySelector(".pkb").click(); }
+      pre = null;
+    }
   };
   async function comecar() {
     const erro = t => { const e = box.querySelector("#pkErro"); e.textContent = t; e.hidden = false; };
     const sel = [...box.querySelectorAll(".pkm")].filter(r => r.querySelector(".pkx").checked).map(r => {
       const mods = [...r.querySelectorAll(".pkmod")], marc = mods.filter(x => x.checked).map(x => x.value);
-      return { materia: r.dataset.m, modulos: mods.length && marc.length < mods.length ? marc : null, vazio: mods.length > 0 && !marc.length, v: r.querySelector(".pkv") ? num(r.querySelector(".pkv").value, modo === "tempo" ? 15 : 10, 1, modo === "tempo" ? 180 : 200) : 0 };
+      return { materia: r.dataset.m, modulos: mods.length && marc.length < mods.length ? marc : null, vazio: mods.length > 0 && !marc.length, v: r.querySelector(".pkv") ? num(r.querySelector(".pkv").value, modo === "tempo" ? 15 : 10, 1, modo === "tempo" ? 180 : 200) : 0, sug: r.querySelector(".pkv") && +r.querySelector(".pkv").dataset.sug };
     });
     if (!sel.length) return erro("Marque pelo menos uma matéria.");
     if (sel.some(x => x.vazio)) return erro("Marque pelo menos um módulo nas matérias com módulos abertos.");
-    // estudo adicional de uma matéria já concluída não muda o tempo padrão dela (o bloco de hoje continua concluído)
-    if (modo === "tempo") sel.forEach(x => { if (!concl.has(x.materia)) H.setPref("pref:min:" + x.materia, x.v); });
+    // não mudam o tempo padrão da matéria: estudo adicional de uma já concluída (o bloco de hoje continua concluído) e o tempo que só veio da sugestão
+    if (modo === "tempo") sel.forEach(x => { if (!concl.has(x.materia) && x.v !== x.sug) H.setPref("pref:min:" + x.materia, x.v); });
     if (modo === "livre") {
       const todas = []; for (const x of sel) todas.push(...await atividadesLivres(H, x));
       if (!todas.length) return erro("Não há atividades nesta seleção.");

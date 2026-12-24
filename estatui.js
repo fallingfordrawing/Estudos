@@ -78,7 +78,7 @@ export function ligar(H, D) {
   };
 }
 /** Plano: o que já foi apresentado, por matéria, sem cobrança. A estimativa até a prova fica na projeção (1.2.3): a anterior somava o tempo de cada matéria em separado e prometia mais do que cabia. */
-export async function planoCobertura(H) {
+export async function planoCobertura(H, vale) {
   const D = await carregar(H), hoje = today(), cob = E.cobertura(D.nuc, D.mem, hoje), mats = Object.keys(cob), pend = E.semRevisao(D.rows, mats, E.janela(hoje));
   const lin = []; 
   for (const m of mats) {
@@ -88,5 +88,5 @@ export async function planoCobertura(H) {
   }
   const el = document.createElement("div"); el.className = "box";
   el.innerHTML = `<h2>Conteúdo já apresentado</h2>${lin.join("") || `<p>${D.esp.size ? "Nenhum módulo liberado ainda." : "O sistema novo ainda não tem atividades neste aparelho."}</p>`}${D.esp.size && lin.length ? `<p class="hint">Conta só os módulos cuja teoria você já estudou.</p>` : ""}${pend.length ? `<p class="hint">Sem revisão esta semana: ${pend.map(m => H.esc((H.MATS.get(m) || {}).nome || m)).join(", ")}. Quando quiser.</p>` : ""}`;
-  H.$("view").appendChild(el);
+  if (vale()) H.$("view").appendChild(el);
 }

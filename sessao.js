@@ -242,8 +242,8 @@ let fila = Promise.resolve();
 const enfileirar = fn => (fila = fila.catch(() => {}).then(fn));
 const copia = o => JSON.parse(JSON.stringify(o));
 export function salvarSessao(s) {
-  s.atualizada = Date.now(); const c = copia(s);
-  return enfileirar(() => DB.run(["meta"], t => t.put("meta", { k: CHAVE, v: c })));
+  s.atualizada = Date.now(); // a cópia é feita na vez dela: se uma resposta ainda estava sendo gravada, a sessão já leva o número da linha e a resposta não entra duas vezes
+  return enfileirar(() => DB.run(["meta"], t => t.put("meta", { k: CHAVE, v: copia(s) })));
 }
 /** Grava a linha da resposta (inclusão ou atualização), a memória e a sessão na MESMA transação. */
 export function gravarResposta(s, a = s.atual) {

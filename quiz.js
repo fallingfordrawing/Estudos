@@ -33,9 +33,11 @@ export function criarQuiz(H) {
   const modDe = (Mt, l) => { const x = Mt._ass.get(l.assunto); return x ? x.modulo : null; };
   const aviso = h => H.aviso(h);
   const salvar = () => SS.salvarSessao(s).catch(e => aviso(`<b>Não consegui salvar a sessão.</b>${esc(e.message || e)}`));
+  /** Grava a resposta e as que falharam antes (sem `a`: só as pendentes, ao abrir e ao encerrar uma sessão). */
   async function gravar(a) {
-    try { for (const p of pend.slice()) { await SS.gravarResposta(s, p); pend = pend.filter(x => x !== p); } await SS.gravarResposta(s, a); aviso(null); }
-    catch (e) { if (!pend.includes(a)) pend.push(a); aviso(`<b>Não consegui gravar uma resposta neste aparelho.</b>${esc(e.message || e)}. Ela está guardada na memória e tento de novo na próxima. Não feche o app; se continuar, faça um backup em Ajustes.`); }
+    const fila = a && !pend.includes(a) ? pend.concat(a) : pend.slice(); let i = 0;
+    try { for (; i < fila.length; i++) { await SS.gravarResposta(s, fila[i]); pend = pend.filter(x => x !== fila[i]); } aviso(null); }
+    catch (e) { pend = [...new Set(pend.concat(fila.slice(i)))]; aviso(`<b>Não consegui gravar uma resposta neste aparelho.</b>${esc(e.message || e)}. Ela está guardada na memória e tento de novo na próxima. Não feche o app; se continuar, faça um backup em Ajustes.`); }
   }
 
   /* ---------- planejamento de cada bloco (matéria) ---------- */
@@ -198,8 +200,8 @@ export function criarQuiz(H) {
     }
   }
   function pausar(mostrar = true) {
-    if (!s) return; SS.pausar(s, Date.now()); pausado = true; cancelarAuto();
-    if (mostrar && ativa && A()) { $("qSc").hidden = true; $("qFix").hidden = true; $("qOv").hidden = false; $("qOv").innerHTML = `<div class="qfolha"><h2>Sessão pausada</h2><p>O tempo está parado.</p><button class="qprim" id="qRet">Retomar</button></div>`; $("qRet").onclick = retomar; }
+    if (!s) return; SS.pausar(s, Date.now()); pausado = true; cancelarAuto(); // com uma folha aberta (menu, sinalização com texto), só para o relógio e salva: ela fica como está
+    if (mostrar && ativa && A() && $("qOv").hidden) { $("qSc").hidden = true; $("qFix").hidden = true; $("qOv").hidden = false; $("qOv").innerHTML = `<div class="qfolha"><h2>Sessão pausada</h2><p>O tempo está parado.</p><button class="qprim" id="qRet">Retomar</button></div>`; $("qRet").onclick = retomar; }
     salvar();
   }
   function retomar() { if (!s) return; SS.retomar(s, Date.now()); pausado = false; $("qOv").hidden = true; $("qOv").innerHTML = ""; $("qSc").hidden = false; $("qFix").hidden = false; tempo(); }
@@ -235,6 +237,7 @@ export function criarQuiz(H) {
   }
   async function encerrar() {
     SS.pausar(s, Date.now()); pausado = true; s.fimFeito = true; clearInterval(tick); tick = null;
+    if (pend.length) await gravar(); // antes de apagar a sessão: gravar uma resposta também grava a sessão
     try { await SS.apagarSessao(); } catch (e) { /* a sessão expira sozinha */ }
     let dia = { minutos: 0, materias: 0, questoes: 0 }; try { dia = await SS.resumoDoDia(); } catch (e) {}
     const minSess = Math.round(s.totalMs / 60000), n = s.feitas.length, rep = s.feitas.filter(x => x.r === "erro" || x.r === "chute"), meta = pref("pref:meta", SS.PADRAO_META), bateu = dia.minutos >= meta;
@@ -293,7 +296,11 @@ export function criarQuiz(H) {
 
   /* ---------- API ---------- */
   async function abrir() {
-    ativa = true; montar(); pend = [];
+    ativa = true; montar();
+    if (pend.length) { // a questão retomada pode ser uma das pendentes: usa a mesma, para não entrar duas vezes
+      const a = A(), p = a && pend.find(x => x.row.s === s.id && x.pos === a.pos && x.u === a.u); if (p) s.atual = p;
+      await gravar();
+    }
     if (A()) { L = await lacuna(A().u); if (!L) { s.atual = null; await proxima(); } else { prepararAlts(L); SS.retomar(s, Date.now()); pausado = false; desenhar(); } } else { SS.retomar(s, Date.now()); await proxima(); }
   }
   function iniciar(cfg) {

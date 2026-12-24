@@ -73,11 +73,12 @@ export function ligarTeoria(H, refazer) {
 export async function viewModulos(H, r = {}) {
   const { $, esc, MATS, PREF } = H, hoje = today(), M = porMateria(H);
   if (!M.length) { $("view").innerHTML = `<div class="box"><h2>Módulos</h2><p>As atividades ainda não foram importadas neste aparelho.</p><div class="hrow"><button class="pri" id="moImp">Ir para Ajustes</button></div></div>`; $("moImp").onclick = () => H.go({ v: "manage", open: "lacunas" }); return; }
-  const info = new Map(), minDe = minutosDe(PREF);
+  const info = new Map(), minDe = minutosDe(PREF), vale = H.tela();
   try { // o mesmo planejador da sessão, só leitura: última prática, motivos e recomendação
     const cen = await SS.carregarCenario({ mats: H.matsLiberadas().map(x => ({ id: x.id, nome: x.nome, Mt: x })), dia: hoje, limite: H.limite(), nMaterias: H.nMateriasG2() });
     for (const [id, c] of cen) { const { ctx, plano } = SS.planejarMateria(c, minDe(id)); for (const [mod, e] of SS.estadoModulos(ctx, plano)) info.set(id + ":" + mod, e); }
   } catch (e) { console.error(e); }
+  if (!vale()) return;
   const todos = M.flatMap(m => m.ks), n = { aguarda: 0, estudado: 0, revisar: 0 }, pede = k => { const e = info.get(k); return !!(H.liberado(k) && e && (e.vencidos || e.dif)); };
   todos.forEach(k => { if (H.liberado(k)) n.estudado++; else n.aguarda++; if (pede(k)) n.revisar++; });
   if (r.filtro) UI.filtro = r.filtro; if (!UI.filtro) UI.filtro = n.aguarda ? "aguarda" : "estudado";
