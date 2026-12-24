@@ -10,7 +10,7 @@ import * as EU from "./estatui.js";
 import * as MO from "./modulos.js";
 import { viewModulos, cronogramaHTML, cronogramaTexto, importarCronograma } from "./modulosui.js";
 
-export const APP_VERSION = "1.2.10";
+export const APP_VERSION = "1.2.11";
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const fmt = s => esc(s).replace(/\*\*(.+?)\*\*/g, "<mark>$1</mark>").replace(/\n/g, "<br>");
