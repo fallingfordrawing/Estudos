@@ -3,7 +3,7 @@ import * as DB from "./db.js";
 import * as SS from "./sessao.js";
 import { today } from "./srs.js";
 import { teoriaInicio, ligarTeoria } from "./modulosui.js";
-const { minutosDe, metaDe, plural } = SS;
+const { num, minutosDe, metaDe, plural } = SS;
 
 const MODOS = [["tempo", "Por tempo", "Padrão: o app escolhe o que estudar em cada matéria."], ["quantidade", "Por quantidade", "Uma rodada com o número de questões que você escolher."], ["sequencial", "Módulo em sequência", "Na ordem da apostila. Escolha abaixo: só as inéditas, ou todas as atividades do módulo (treino livre)."], ["livre", "Treino livre", "Tudo embaralhado. Não muda sua memória nem sua agenda."]];
 
@@ -209,7 +209,7 @@ function painel(H, { ordem, minDe, cen, concl, adicional }, pre) {
     const erro = t => { const e = box.querySelector("#pkErro"); e.textContent = t; e.hidden = false; };
     const sel = [...box.querySelectorAll(".pkm")].filter(r => r.querySelector(".pkx").checked).map(r => {
       const mods = [...r.querySelectorAll(".pkmod")], marc = mods.filter(x => x.checked).map(x => x.value);
-      return { materia: r.dataset.m, modulos: mods.length && marc.length < mods.length ? marc : null, vazio: mods.length > 0 && !marc.length, v: r.querySelector(".pkv") ? num(r.querySelector(".pkv").value, modo === "tempo" ? 15 : 10, 1, modo === "tempo" ? 180 : 200) : 0, sug: r.querySelector(".pkv") && +r.querySelector(".pkv").dataset.sug };
+      return { materia: r.dataset.m, modulos: mods.length && marc.length < mods.length ? marc : null, vazio: mods.length > 0 && !marc.length, v: r.querySelector(".pkv") ? num(r.querySelector(".pkv").value, 1, modo === "tempo" ? 180 : 200, modo === "tempo" ? 15 : 10) : 0, sug: r.querySelector(".pkv") && +r.querySelector(".pkv").dataset.sug };
     });
     if (!sel.length) return erro("Marque pelo menos uma matéria.");
     if (sel.some(x => x.vazio)) return erro("Marque pelo menos um módulo nas matérias com módulos abertos.");

@@ -69,7 +69,7 @@ export function ligarTeoria(H, refazer) {
 
 /* ---------- aba Módulos ---------- */
 export async function viewModulos(H, r = {}) {
-  const { $, esc, MATS, PREF } = H, hoje = today(), M = porMateria(H);
+  const { $, PREF } = H, hoje = today(), M = porMateria(H);
   if (!M.length) { $("view").innerHTML = `<div class="box"><h2>Módulos</h2><p>As atividades ainda não foram importadas neste aparelho.</p><div class="hrow"><button class="pri" id="moImp">Ir para Ajustes</button></div></div>`; $("moImp").onclick = () => H.go({ v: "manage", open: "lacunas" }); return; }
   const info = new Map(), minDe = minutosDe(PREF), vale = H.tela();
   try { // o mesmo planejador da sessão, só leitura: última prática, motivos e recomendação
