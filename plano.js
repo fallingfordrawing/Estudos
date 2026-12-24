@@ -49,6 +49,7 @@ export const pesoInc = (n, P) => {
   const w = n.inc ? P.pesoInc[n.inc] ?? 1 : 1;
   return n.incNat === "inferencia" ? 1 + (w - 1) / 2 : w;
 };
+/** 1.2.11: como a Vunesp já cobrou o conhecimento (data.js › cobranca.nivel). Ordena o conteúdo NOVO dentro da mesma relevância; não entra nas revisões, na escolha da matéria nem nos limites. MANUAL_TECNICO §16. */
 export const pesoProva = (n, P) => P.pesoProva[n.prova] ?? 1;
 export const pesoNova = (n, P) => pesoInc(n, P) * pesoProva(n, P);
 // Urgência: combina R de hoje com R num alvo (véspera, limitada ao horizonte). Atraso maior → R menor → urgência maior.

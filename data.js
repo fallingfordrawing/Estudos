@@ -310,6 +310,8 @@ export async function planejarLacunas(o, nomeArquivo) {
         const e = validarLacuna(nova, P.mat, P.mat.imagens); if (e.length) { X.erros.push(...e); continue; }
         X.antes = atual; X.depois = nova; X.campos = difLac(atual, nova); S.lac.set(op.id, nova); continue;
       }
+      // 1.2.11: já estava arquivada antes deste arquivo: nada a fazer (o mesmo arquivo, ou um que o contém, pode ser importado de novo)
+      if (op.op === "arquivar" && !atual && arqv && est[op.materia].arq.some(x => x.id === op.id)) { plano.ops.pop(); plano.jaArquivadas = (plano.jaArquivadas || 0) + 1; continue; }
       if (op.op === "arquivar") { if (!atual) { X.erros.push(arqv ? "já está arquivada" : "atividade não encontrada"); continue; } X.antes = atual; X.motivo = str(op.motivo, 300) && op.motivo.trim() ? op.motivo : "operação do banco"; S.lac.delete(op.id); S.arq.set(op.id, atual); continue; }
       if (op.op === "restaurar") { if (!arqv) { X.erros.push(atual ? "já está ativa" : "atividade arquivada não encontrada"); continue; } X.antes = arqv; S.arq.delete(op.id); S.lac.set(op.id, arqv); continue; }
     }
