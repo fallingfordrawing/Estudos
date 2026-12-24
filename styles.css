@@ -206,7 +206,7 @@ body.emsessao .wrap{padding-top:calc(6px + env(safe-area-inset-top));padding-bot
 .qc.ok{border-color:var(--green)}.qc.no{border-color:var(--red)}
 .qc small{display:block;font:700 13px var(--f);color:var(--muted)}.qc p{margin:2px 0 0;font:500 16.5px/1.4 var(--f)}
 mark.df{background:var(--mark);color:inherit;border-radius:3px;padding:0 2px}
-.qlem{margin:8px 0;font-size:16.5px;line-height:1.5}.qlem b{display:block;font-size:14px;color:var(--muted)}.qlem p{margin:2px 0}
+.qlem{margin:8px 0;font-size:16.5px;line-height:1.5}.qlem b{display:block;font-size:14px;color:var(--muted)}.qlem p{margin:2px 0}.qcob{border-left:3px solid var(--accent,currentColor);padding-left:10px}.qcob small{display:block;font-size:13px;color:var(--muted);margin-top:4px}
 .qmk{display:flex;gap:8px;margin:8px 0}
 .qmk button{flex:1;min-height:46px;border-radius:12px;border:1px solid var(--rule);background:var(--card);color:var(--ink);font:600 15px var(--f);cursor:pointer}
 .qmk button.on{background:var(--pri);color:var(--prit);border-color:transparent}

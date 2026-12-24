@@ -135,6 +135,8 @@ export function criarQuiz(H) {
     const rs = (L.refs || []).map(r => { const m = Mt._mods.get(r.modulo); return `${r.rotulo || "Veja também"}${m ? " — Módulo " + m.id : ""}${r.pagina ? ", p. " + r.pagina : ""}`; });
     return `<div class="qref"><b>Onde está na apostila</b>${ln.map(x => `<span>${esc(x)}</span>`).join("")}${rs.length ? `<b>Veja também</b>${rs.map(x => `<span>${esc(x)}</span>`).join("")}` : ""}</div>`;
   }
+  /** 1.2.11: só depois da resposta e só quando há cobrança comprovada; a explicação original fica como está. */
+  const cobrancaHTML = c => c && c.texto ? `<div class="qlem qcob"><b>🎯 Como a Vunesp já cobrou</b><p>${fmt(c.texto)}</p><small>📍 Fonte — ${esc(c.fonte)}</small></div>` : "";
   async function desenharCorrecao() {
     const a = A(), box = $("qCorr"); pintarAlts(); $("qE").innerHTML = enunciado(true);
     const dado = alts.find(x => x.id === a.sel), certa = alts.find(x => x.id === certaId), erro = a.c === 0;
@@ -142,7 +144,7 @@ export function criarQuiz(H) {
     let h = `<p class="qv ${erro ? "bad" : "good"}" role="status">${erro ? "Resposta incorreta" : a.r === "acerto" ? "Correto" : a.r === "duvida" ? "Correto, com dúvida" : "Correto, mas foi chute"}</p>`;
     if (erro) { const d = compararAlternativas(toTxt(dado), toTxt(certa), esc); h += `<div class="qcmp"><div class="qc no"><small>Sua resposta</small><p>${d.a}</p></div><div class="qc ok"><small>Correta</small><p>${d.b}</p></div></div><div class="qlem"><b>Para lembrar</b><p>${fmt(L.explicacao)}</p></div>`; }
     else h += `<div class="qc ok"><small>Correta</small><p>${esc(toTxt(certa))}</p></div><div class="qlem"><p>${fmt(L.explicacao)}</p></div><div class="qmk" role="group" aria-label="Como foi">${["duvida", "chute"].map(r => `<button data-m="${r}" aria-pressed="${a.r === r}" class="${a.r === r ? "on" : ""}">${r === "duvida" ? "Tive dúvida" : "Chutei"}</button>`).join("")}</div>`;
-    h += refsHTML() + `<div class="qac"><button id="qMarca" aria-pressed="false">☆ Marcar para revisar</button><button id="qSinal">⚑ Sinalizar problema</button><button id="qTodas" aria-expanded="false">Ver todas as alternativas</button></div>`;
+    h += cobrancaHTML(L.cobranca) + refsHTML() + `<div class="qac"><button id="qMarca" aria-pressed="false">☆ Marcar para revisar</button><button id="qSinal">⚑ Sinalizar problema</button><button id="qTodas" aria-expanded="false">Ver todas as alternativas</button></div>`;
     box.innerHTML = h; box.hidden = false; $("qAlts").hidden = true;
     box.querySelectorAll("[data-m]").forEach(b => b.onclick = () => aoMarcar(b.dataset.m));
     $("qTodas").onclick = () => { const v = $("qAlts").hidden; $("qAlts").hidden = !v; $("qTodas").setAttribute("aria-expanded", String(v)); $("qTodas").textContent = v ? "Ocultar alternativas" : "Ver todas as alternativas"; };

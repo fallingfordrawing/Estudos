@@ -96,6 +96,16 @@ export function validarMateria(M) {
   if (M.legado !== undefined && (typeof M.legado !== "object" || Array.isArray(M.legado) || Object.values(M.legado).some(v => !str(v, 120)))) e.push("legado inválido");
   return e;
 }
+/** 1.2.11: como a Vunesp já cobrou o conhecimento da atividade. nivel: 1 repetido nas últimas provas de Escrevente do TJ-SP · 2 cobrado em uma delas · 3 repetido nas questões das apostilas e dos bancos · 4 cobrado em uma.
+ *  texto e fonte (opcionais, sempre juntos) aparecem na correção; o nível ordena o conteúdo novo (plano.js). Sem o campo: sem cobrança comprovada. */
+export function erroCobranca(c) {
+  if (!c || typeof c !== "object" || Array.isArray(c)) return "objeto {nivel, texto?, fonte?}";
+  if (Object.keys(c).some(k => !["nivel", "texto", "fonte"].includes(k))) return "só nivel, texto e fonte";
+  if (![1, 2, 3, 4].includes(c.nivel)) return "nivel de 1 a 4";
+  if ((c.texto === undefined) !== (c.fonte === undefined)) return "texto e fonte vêm juntos";
+  if (c.texto !== undefined && (!str(c.texto, 700) || !c.texto.trim() || !str(c.fonte, 300) || !c.fonte.trim())) return "texto ou fonte vazio ou longo";
+  return "";
+}
 export function validarLacuna(L, M, imgs) {
   const e = [];
   if (!L || typeof L !== "object") return ["sem dados"];
@@ -135,6 +145,7 @@ export function validarLacuna(L, M, imgs) {
   if (L.embaralhar !== undefined && typeof L.embaralhar !== "boolean") e.push("embaralhar deve ser true ou false");
   if (L.cabecalho !== undefined && !CABEC.includes(L.cabecalho)) e.push('cabecalho inválido (use "numero")');
   if (L.confunde !== undefined && !((str(L.confunde, 1000) && L.confunde.trim()) || (Array.isArray(L.confunde) && L.confunde.length && L.confunde.length <= 8 && L.confunde.every(x => str(x, 1000) && x.trim())))) e.push("confunde inválido");
+  if (L.cobranca !== undefined && erroCobranca(L.cobranca)) e.push("cobranca inválida (" + erroCobranca(L.cobranca) + ")");
   if (L.refs !== undefined) {
     if (!Array.isArray(L.refs) || L.refs.length > 12 || L.refs.some(r => !r || typeof r !== "object" || Array.isArray(r) || !RX_SUB.test(r.modulo || "") || !str(r.rotulo, 160) || !r.rotulo.trim() || (r.pagina !== undefined && !pag(r.pagina)))) e.push("refs inválidas ([{modulo, pagina?, rotulo}])");
     else if (M) {
@@ -152,7 +163,7 @@ export function validarLacuna(L, M, imgs) {
   }
   return e;
 }
-const NOVOS = ["estrategia", "relevancia", "nucleo", "pagina", "refs", "pegadinha", "embaralhar", "posicao", "cabecalho", "confunde"];
+const NOVOS = ["estrategia", "relevancia", "nucleo", "pagina", "refs", "pegadinha", "embaralhar", "posicao", "cabecalho", "confunde", "cobranca"];
 const LAC_CAMPOS = ["id", "assunto", "tipo", "enunciado", "resposta", "opcoes", "explicacao", "ordem", "artigo", "ref", "imagem", "geracao"].concat(NOVOS);
 const limpaLac = (L, m) => { const o = { materia: m }; LAC_CAMPOS.forEach(k => { if (L[k] !== undefined) o[k] = clone(L[k]); }); o.uid = uidOf(m, L.id); return o; };
 // campos editáveis (correções e operações): a GERAÇÃO nunca muda por edição — o progresso não passa de uma geração para outra
