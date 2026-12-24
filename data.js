@@ -256,7 +256,7 @@ export async function planejarLacunas(o, nomeArquivo) {
     }
     P.ausentes = E.lac.filter(x => !noArquivo.has(x.id)).map(x => x.uid);
     P.acaoAusentes = "manter";
-    P.mat = mesclarMat(E.mat, Object.assign(limpaMat(mats[m]), { imagens: imgsM }));
+    P.doArquivo = Object.assign(limpaMat(mats[m]), { imagens: imgsM }); P.mat = mesclarMat(E.mat, P.doArquivo);
     P.orfaosResolviveis = E.orf.length;
     // proteção entre gerações: atividades da geração 2 nunca recebem progresso do sistema anterior (aliases/MIG2, órfãos)
     const ger = new Map(E.lac.concat(E.arq).map(x => [x.id, geracaoDe(x)]));
@@ -288,7 +288,7 @@ export async function planejarLacunas(o, nomeArquivo) {
         const c = op.campos && typeof op.campos === "object" && !Array.isArray(op.campos) ? op.campos : null;
         if (!c || !Object.keys(c).length) { X.erros.push("editar sem campos"); continue; }
         const bad = Object.keys(c).filter(k => !CONTEUDO.includes(k)); if (bad.length) { X.erros.push("campos não permitidos: " + bad.join(", ") + (bad.includes("geracao") ? " (a geração nunca muda por edição)" : "")); continue; }
-        if (c.imagem !== undefined && imgs[c.imagem] && RX_IMG.test(imgs[c.imagem])) P.mat.imagens = Object.assign({}, P.mat.imagens, { [c.imagem]: imgs[c.imagem] });
+        if (c.imagem !== undefined && imgs[c.imagem] && RX_IMG.test(imgs[c.imagem])) for (const x of [P.mat, P.doArquivo]) x.imagens = Object.assign({}, x.imagens, { [c.imagem]: imgs[c.imagem] });
         const nova = Object.assign(clone(atual), clone(c));
         const e = validarLacuna(nova, P.mat, P.mat.imagens); if (e.length) { X.erros.push(...e); continue; }
         X.antes = atual; X.depois = nova; X.campos = difLac(atual, nova); S.lac.set(op.id, nova); continue;
@@ -331,7 +331,7 @@ export async function aplicarLacunas(plano) {
     pontoRecuperacao(t, `Antes de importar o banco ${plano.arquivo}`, ids, snap);
     for (const m of ids) {
       const P = plano.porMateria[m], E = est[m];
-      const mat = Object.assign({}, P.mat, { atualizadoEm: new Date().toISOString() });
+      const mat = Object.assign({}, mesclarMat(E.mat, P.doArquivo), { atualizadoEm: new Date().toISOString() }); // 1.2.9: sobre a matéria de agora: outro arquivo da mesma importação pode tê-la mudado depois da prévia
       t.put("materias", mat);
       const ativos = new Set(E.lac.map(x => x.id));
       P.novas.forEach(L => { t.put("lacunas", L); ativos.add(L.id); res.novas++; });
@@ -455,6 +455,7 @@ export async function aplicarHistorico(plano) {
   const mats = plano.grupos.filter(g => g.materia).map(g => g.materia);
   const snap = { progresso: [] };
   for (const m of new Set(mats)) snap.progresso.push(...await DB.getAll("progresso", "materia", m));
+  const agoraNo = new Map(snap.progresso.map(r => [r.uid, toArr(r)]));
   const res = { importados: 0, atualizados: 0, conflitosArquivo: 0, conflitosAparelho: 0, orfaos: 0, inconsistentes: 0 };
   const agora = new Date().toISOString();
   await DB.run(["progresso", "orfaos", "recuperacao", "registro", "meta"], t => {
@@ -462,9 +463,16 @@ export async function aplicarHistorico(plano) {
     for (const g of plano.grupos) {
       const m = g.materia;
       if (m) {
-        g.importar.forEach(x => { t.put("progresso", fromArr(m, x.id, x.v)); res.importados++; });
-        g.atualizar.forEach(x => { t.put("progresso", fromArr(m, x.id, x.v)); res.atualizados++; });
-        g.conflitos.forEach(x => { if (x.escolha === "arquivo") { t.put("progresso", fromArr(m, x.id, x.v)); res.conflitosArquivo++; } else res.conflitosAparelho++; });
+        // 1.2.9: outro arquivo da mesma importação pode ter mudado o progresso depois da prévia: compara com o de agora, e um conflito que a pessoa não viu fica guardado para ela decidir
+        const grava = (x, local, conta) => {
+          const u = uidOf(m, x.id), c = agoraNo.get(u) || null, mudou = JSON.stringify(c) !== JSON.stringify(local || null), cl = mudou ? classificar(c, x.v) : "importar";
+          if (cl === "igual" || cl === "antigo") return;
+          if (cl === "conflito") { t.add("orfaos", { materia: m, app: g.app || "", id: x.id, idNovo: x.id, v: x.v, v4: true, motivo: "conflito", origem: plano.arquivo, quando: agora }); res.orfaos++; return; }
+          t.put("progresso", fromArr(m, x.id, x.v)); agoraNo.set(u, x.v); res[conta]++;
+        };
+        g.importar.forEach(x => grava(x, null, "importados"));
+        g.atualizar.forEach(x => grava(x, x.local, "atualizados"));
+        g.conflitos.forEach(x => { if (x.escolha === "arquivo") grava(x, x.local, "conflitosArquivo"); else res.conflitosAparelho++; });
       }
       // nada é descartado: sem correspondência e inconsistentes ficam guardados como órfãos
       g.semCorrespondencia.forEach(x => { t.add("orfaos", { materia: m || null, app: g.app || "", id: x.id, v: x.v, v4: !x.v3, motivo: "sem correspondência", origem: plano.arquivo, quando: agora }); res.orfaos++; });
