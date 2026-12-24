@@ -9,8 +9,9 @@ import * as MO from "./modulos.js";
 const FAIXA = { firme: "Firme", estavel: "Estável", consolidando: "Em consolidação", reforcar: "Para reforçar" };
 const IND = { inicial: "dificuldade inicial", esquecimento: "possível esquecimento", confusao: "possível confusão recorrente" };
 
-export async function carregar(H) {
-  const [rows, lacs, memL, sinal, marc] = await Promise.all([DB.getAll("respostas"), DB.getAll("lacunas", "geracao", 2), DB.getAll("memoria"), DB.getAll("sinalizacoes"), DB.getAllKeys("marcadas")]);
+/** `respostas`: quais ler. As Estatísticas usam todas; o Plano, só as recentes. */
+export async function carregar(H, respostas = () => DB.getAll("respostas")) {
+  const [rows, lacs, memL, sinal, marc] = await Promise.all([respostas(), DB.getAll("lacunas", "geracao", 2), DB.getAll("memoria"), DB.getAll("sinalizacoes"), DB.getAllKeys("marcadas")]);
   const lac = new Map(), nuc = [], relK = new Map(), esp = new Set();
   for (const l of lacs) {
     const Mt = H.MATS.get(l.materia), a = Mt && Mt._ass.get(l.assunto);
@@ -80,10 +81,10 @@ export function ligar(H, D) {
 }
 /** Plano: o que já foi apresentado, por matéria, sem cobrança. A estimativa até a prova fica na projeção (1.2.3): a anterior somava o tempo de cada matéria em separado e prometia mais do que cabia. */
 export async function planoCobertura(H, vale) {
-  const D = await carregar(H), hoje = today(), cob = E.cobertura(D.nuc, D.mem, hoje), mats = Object.keys(cob), pend = E.semRevisao(D.rows, mats, E.janela(hoje));
-  const lin = []; 
+  const D = await carregar(H, SS.lerRecentes), hoje = today(), cob = E.cobertura(D.nuc, D.mem, hoje), mats = Object.keys(cob), pend = E.semRevisao(D.rows, mats, E.janela(hoje));
+  const lin = [], rel = new Map(D.nuc.map(n => [n.k, n]));
   for (const m of mats) {
-    const Mt = H.MATS.get(m), rel = new Map(D.nuc.map(n => [n.k, n])), falta = [...rel.values()].filter(n => n.materia === m && n.rel !== "baixa" && !D.mem.get(n.k)).length;
+    const Mt = H.MATS.get(m), falta = [...rel.values()].filter(n => n.materia === m && n.rel !== "baixa" && !D.mem.get(n.k)).length;
     const det = `<p class="hint">${falta ? `${falta} de relevância alta ou média ainda não ${falta === 1 ? "apresentado" : "apresentados"}. Para estimar quanto cabe até a prova, use “Simular outras disponibilidades até a prova”.` : "Todos os de relevância alta e média já foram apresentados."}</p>`;
     lin.push(`<details><summary>${H.esc(Mt ? Mt.nome : m)}: ${cob[m].total - cob[m].nunca} de ${cob[m].total} núcleos apresentados</summary>${det}</details>`);
   }

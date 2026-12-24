@@ -61,10 +61,10 @@ export const alemDe = PREF => d => PREF.get(SS.chaveAlem(d)) === true;
 export const sobrescrita = (PREF, d) => { const v = PREF.get(SS.chaveDia(d)); return Array.isArray(v) && v.length ? v : null; };
 
 /** Plano de hoje (e projeção de `dias`): uma única montagem para Início, Plano e fim de sessão. Só grava a lista de matérias do dia (pref:planoDia). */
-export async function montarPlano(H, dias = 1, res) {
+export async function montarPlano(H, dias = 1, res, lacs) {
   const { MATS, PREF } = H, dia = today(), mats = H.matsLiberadas().map(M => ({ id: M.id, nome: M.nome, Mt: M }));
   if (!mats.length) return null;
-  const [r, cen] = await Promise.all([res || SS.resumoInicio(dia), SS.carregarCenario({ mats, dia, limite: H.limite(), nMaterias: H.nMateriasG2() })]);
+  const r = res || await SS.resumoInicio(dia), cen = await SS.carregarCenario({ mats, dia, limite: H.limite(), nMaterias: H.nMateriasG2(), resp: r.rows, lacs });
   const pj = SS.projetar(cen, { mats, dia, dias, meta: metaDe(PREF), feito: r.minutos, minDe: minutosDe(PREF), ult: r.ult, ultAntes: r.ultAntes, porMat: r.porMat,
     over: d => sobrescrita(PREF, d), alem: alemDe(PREF), guardado: PREF.get(SS.CHAVE_DIA), nomeDe: id => (MATS.get(id) || {}).nome || id });
   if (pj[0].guardar) H.setPref(SS.CHAVE_DIA, pj[0].guardar);
@@ -91,7 +91,7 @@ export function editorDia(H, el, d, mats, pronto) {
   };
 }
 
-export async function viewInicio(H) {
+export async function viewInicio(H, lacs) {
   const vale = H.tela();
   const { $, esc, MATS, PREF, G2N } = H;
   const algumG2 = [...G2N.values()].some(n => n > 0), mats2 = H.matsLiberadas(), temG2 = mats2.length > 0; // 1.2.4: só matérias com módulo já estudado
@@ -109,7 +109,7 @@ export async function viewInicio(H) {
   const ordem = mats2.slice().sort((a, b) => (res.ult.get(a.id) ?? -1e9) - (res.ult.get(b.id) ?? -1e9) || a.nome.localeCompare(b.nome, "pt-BR")), simples = ordem.slice(0, 4);
   // a sugestão usa o MESMO planejador da sessão (somente leitura) e desconta o que já foi estudado hoje, por qualquer caminho
   let sug = null, cen = null;
-  if (temG2) try { const p = await montarPlano(H, 1, res); sug = p.hoje; cen = p.cen; } catch (e) { sug = null; cen = null; }
+  if (temG2) try { const p = await montarPlano(H, 1, res, lacs); sug = p.hoje; cen = p.cen; } catch (e) { sug = null; cen = null; }
   const usaSug = !!(sug && sug.itens.length), concl = new Set(sug ? sug.feitas.filter(f => f.estado === "concluido").map(f => f.id) : []);
   const adicional = ids => !!(sug && (sug.voluntario || ids.every(id => concl.has(id))));
   let h = H.banners({ backup: false });

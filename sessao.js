@@ -283,8 +283,10 @@ export async function resumoDoDia(dia = today()) {
 }
 
 /** Início: resumo do dia e último dia de estudo por matéria (uma única leitura de 28 dias). */
+/** Respostas das últimas 4 semanas (JANELA): bastam para o plano e para os avisos da semana. */
+export const lerRecentes = () => DB.getAll("respostas", "t", IDBKeyRange.lowerBound(Date.now() - JANELA * 86400000));
 export async function resumoInicio(dia = today()) {
-  const rows = await DB.getAll("respostas", "t", IDBKeyRange.lowerBound(Date.now() - JANELA * 86400000));
+  const rows = await lerRecentes();
   const ult = new Map(), ultAntes = new Map(), mats = new Set(), porMat = new Map(); let ms = 0, n = 0;
   for (const r of rows) {
     if (!r.u || r.d == null) continue; const m = materiaDe(r.u);
@@ -294,7 +296,7 @@ export async function resumoInicio(dia = today()) {
       let p = porMat.get(m); if (!p) porMat.set(m, p = { min: 0, n: 0, livres: 0 }); p.min += t / 60000; p.n++; if (!eRev(r)) p.livres++;
     }
   }
-  return { minutos: Math.round(ms / 60000), materias: mats.size, questoes: n, ult, ultAntes, porMat };
+  return { minutos: Math.round(ms / 60000), materias: mats.size, questoes: n, ult, ultAntes, porMat, rows };
 }
 
 /* ---------- 1.2.1: prévia da sessão, sugestão do dia, estado dos módulos e cronograma (SOMENTE LEITURA) ----------
@@ -312,10 +314,9 @@ export const rotuloDia = (d, hoje) => { const t = new Date(d * 86400000); return
 
 /** Lê o necessário uma única vez (respostas de 28 dias + atividades da geração 2 de cada matéria). cfg: {mats:[{id,nome,Mt}], dia, limite, nMaterias} */
 export async function carregarCenario(cfg) {
-  const resp = await DB.getAll("respostas", "t", IDBKeyRange.lowerBound(Date.now() - JANELA * 86400000)), cen = new Map();
-  for (const m of cfg.mats) {
-    const lacs = (await DB.getAll("lacunas", "materia", m.id)).filter(apresentavel), base = await carregarBase(m.id, { dia: cfg.dia, lacs, resp });
-    const o = opcoesDe(m.Mt, cfg.limite, cfg.nMaterias);
+  const resp = cfg.resp || await lerRecentes(), bases = await Promise.all(cfg.mats.map(m => carregarBase(m.id, { dia: cfg.dia, resp, lacs: cfg.lacs && cfg.lacs.filter(l => l.materia === m.id && apresentavel(l)) }))), cen = new Map();
+  for (const [i, m] of cfg.mats.entries()) {
+    const base = bases[i], o = opcoesDe(m.Mt, cfg.limite, cfg.nMaterias);
     cen.set(m.id, { m, base, o, ctx0: montarCtx(base, Object.assign({}, o, { minutos: 1 })) });
   }
   return cen;

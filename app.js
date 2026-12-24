@@ -55,10 +55,11 @@ async function loadAll() {
   // 1.2.4: o que cada módulo tem e se a teoria já foi registrada; na primeira vez, confere os módulos anteriores à regra (nada é inventado nem apagado)
   MODN.clear(); for (const l of g2) if (SS.apresentavel(l)) { const m = modDe(l); if (m != null) MODN.set(l.materia + ":" + m, (MODN.get(l.materia + ":" + m) || 0) + 1); }
   if (await MO.migrar(g2, modDe)) meta = await DB.getAll("meta");
-  g2 = null; await lerEstudos();
+  await lerEstudos();
   PREF.clear(); meta.forEach(x => PREF.set(x.k, x.v));
   respostasDesdeBackup = PREF.get("respostasDesdeBackup") || 0;
   CARDS.clear();
+  return g2; // só a abertura do app usa: o primeiro Início não precisa ler as mesmas atividades de novo
 }
 async function lerEstudos() { const L = await DB.getAll("estudos"); EST.clear(); L.forEach(r => EST.set(r.k, r)); }
 async function cardsOf(m) {
@@ -251,7 +252,7 @@ function bindBanners() {
   if ($("updGo")) $("updGo").onclick = aplicarUpdate;
   if ($("bkGo")) $("bkGo").onclick = () => go({ v: "manage", open: "backup" });
 }
-function viewHome() { SESSION = null; setTop("Estudos TJ-SP", false); return viewInicio(H); }
+function viewHome(lacs) { SESSION = null; setTop("Estudos TJ-SP", false); return viewInicio(H, lacs); }
 
 /* ================= estatísticas ================= */
 async function viewStats() {
@@ -523,13 +524,14 @@ const QZ = criarQuiz(H);
 
 /* ================= navegação ================= */
 function setTop(t, back) { $("ttl").textContent = t; $("back").hidden = !back; document.title = t === "Estudos TJ-SP" ? t : t + " · Estudos TJ"; }
-async function go(r) {
+/** lacs: atividades recém-lidas (só na abertura do app). */
+async function go(r, lacs) {
   if (SESSION) SESSION.cancelAuto();
   if (QZ.ativa) QZ.fechar();
   route = r; const vale = H.tela(); window.scrollTo(0, 0);
   document.querySelectorAll(".tabs button").forEach(b => b.classList.toggle("on", b.dataset.v === (r.v === "mat" || r.v === "multi" ? "home" : r.v)));
   try {
-    if (r.v === "home") await viewHome(); else if (r.v === "plano") { SESSION = null; setTop("Plano", false); await viewPlano(H, r.abrir); try { await EU.planoCobertura(H, vale); } catch (e) {} } else if (r.v === "mat") await viewMateria(r.m); else if (r.v === "multi") await viewMulti(r.ids);
+    if (r.v === "home") await viewHome(lacs); else if (r.v === "plano") { SESSION = null; setTop("Plano", false); await viewPlano(H, r.abrir); try { await EU.planoCobertura(H, vale); } catch (e) {} } else if (r.v === "mat") await viewMateria(r.m); else if (r.v === "multi") await viewMulti(r.ids);
     else if (r.v === "modulos") { SESSION = null; setTop("Módulos", false); await viewModulos(H, r); }
     else if (r.v === "stats") await viewStats(); else if (r.v === "manage") await viewManage(r.open);
   } catch (e) { if (route !== r || QZ.ativa) return console.error(e); $("view").innerHTML = `<div class="banner err"><b>Erro ao abrir esta tela.</b>${esc(e && e.message || e)}</div>`; console.error(e); }
@@ -564,10 +566,10 @@ async function boot() {
   $("back").onclick = () => go({ v: "home" });
   document.querySelectorAll(".tabs button").forEach(b => b.onclick = () => go({ v: b.dataset.v }));
   addEventListener("online", netInfo); addEventListener("offline", netInfo); netInfo();
-  try { await loadAll(); aplicarAparencia(); } catch (e) {
+  let g2; try { g2 = await loadAll(); aplicarAparencia(); } catch (e) {
     $("view").innerHTML = `<div class="banner err"><b>Não consegui abrir o armazenamento local.</b>${esc(e.message || e)}<br>Se estiver em navegação privada, saia dela. Feche outras abas deste app e abra de novo.</div>`; swSetup(); return;
   }
-  go({ v: "home" });
+  go({ v: "home" }, g2);
   swSetup();
   if (MATS.size) pedirPersist();
 }

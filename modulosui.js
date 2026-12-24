@@ -80,6 +80,11 @@ export async function viewModulos(H, r = {}) {
   const todos = M.flatMap(m => m.ks), n = { aguarda: 0, estudado: 0, revisar: 0 }, pede = k => { const e = info.get(k); return !!(H.liberado(k) && e && (e.vencidos || e.dif)); };
   todos.forEach(k => { if (H.liberado(k)) n.estudado++; else n.aguarda++; if (pede(k)) n.revisar++; });
   if (r.filtro) UI.filtro = r.filtro; if (!UI.filtro) UI.filtro = n.aguarda ? "aguarda" : "estudado";
+  desenharModulos(H, { M, info, todos, n, pede, minDe, hoje });
+}
+/** Desenha a aba com o que viewModulos leu. Trocar o filtro ou a seleção não muda os dados: só redesenha (relê se o dia virou). */
+function desenharModulos(H, D) {
+  const { $, esc, MATS } = H, { M, info, todos, n, pede, minDe, hoje } = D, trocar = () => today() === hoje ? desenharModulos(H, D) : viewModulos(H);
   const passa = k => UI.filtro === "aguarda" ? !H.liberado(k) : UI.filtro === "estudado" ? H.liberado(k) : pede(k);
   const datas = k => { const e = info.get(k), x = H.EST.get(k), s = MO.estado(x, hoje);
     return [s === "aguarda" ? "Aguardando a teoria" : x.teoria != null ? `Teoria ${SS.fmtDia(x.teoria)} (${ha(x.teoria)})` : s === "praticado" ? "Já praticado; data da teoria não registrada" : "Teoria estudada, sem data", s === "aguarda" ? (x && x.situacao === "aguarda" ? "prática anterior guardada" : "") : e && e.ultima != null ? `prática ${SS.fmtDia(e.ultima)} (${ha(e.ultima)})` : "ainda sem prática"].filter(Boolean).join(" · "); };
@@ -99,7 +104,7 @@ export async function viewModulos(H, r = {}) {
     ${UI.multi ? `<div class="box tbar" id="moBar"><p><b id="moN">0 marcados</b></p><label class="pl">Data em que estudei<span><input type="date" id="moDt" max="${iso(hoje)}"></span></label><div class="hrow"><button class="pri" id="moOk">Registrar</button></div><p class="hint">Sem data, ficam como “já estudei, sem lembrar a data”.</p></div>` : ""}
     <div class="aviso-mo" id="moMsg" role="status" hidden></div>`;
   const v = $("view"), de = () => { const y = scrollY; return viewModulos(H).then(() => scrollTo(0, y)); };
-  v.querySelectorAll("[data-f]").forEach(b => b.onclick = () => { UI.filtro = b.dataset.f; UI.multi = false; UI.sel.clear(); viewModulos(H); });
+  v.querySelectorAll("[data-f]").forEach(b => b.onclick = () => { UI.filtro = b.dataset.f; UI.multi = false; UI.sel.clear(); trocar(); });
   v.querySelectorAll(".tmat").forEach(d => d.addEventListener("toggle", () => UI.abertos[d.open ? "add" : "delete"](UI.filtro + d.dataset.m)));
   v.querySelectorAll("[data-est]").forEach(b => b.onclick = () => { const k = b.dataset.est, m = materiaDe(k); H.iniciarSessao({ modo: "tempo", blocos: [{ materia: m, minutos: minDe(m), modulos: [moduloDaChave(k)] }] }); });
   const msg = (ks, x, antes) => { const e = $("moMsg"); if (!e) return; const q = ks.length === 1 ? `${matDe(H, ks[0])} ${moduloDaChave(ks[0])}` : pl(ks.length, "módulo", "módulos");
@@ -107,7 +112,7 @@ export async function viewModulos(H, r = {}) {
     if (antes) $("moDesf").onclick = async () => { await H.desfazerTeoria(ks, antes); await de(); };
     setTimeout(() => { if (e.isConnected) e.hidden = true; }, 8000); };
   const gravar = ligar(H, v, async (ks, x, antes) => { UI.multi = false; UI.sel.clear(); await de(); msg(ks, x, antes); });
-  if ($("moMulti")) $("moMulti").onclick = () => { UI.multi = !UI.multi; UI.sel.clear(); viewModulos(H); };
+  if ($("moMulti")) $("moMulti").onclick = () => { UI.multi = !UI.multi; UI.sel.clear(); trocar(); };
   if (UI.multi) {
     const conta = () => { $("moN").textContent = pl(UI.sel.size, "marcado", "marcados"); $("moOk").disabled = !UI.sel.size; };
     v.querySelectorAll(".tsel").forEach(c => c.onchange = () => { UI.sel[c.checked ? "add" : "delete"](c.value); conta(); });
