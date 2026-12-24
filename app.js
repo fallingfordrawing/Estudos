@@ -140,7 +140,7 @@ function makeSession(ctx) {
     $("tTema").textContent = st.retry ? "Fim da repescagem" : "Fim da rodada"; $("tKind").textContent = ""; $("count").textContent = `${st.Q.length} de ${st.Q.length}`; $("meter").style.width = "100%"; $("bank").hidden = true;
     const btns = []; if (st.missed.length) btns.push(`<button id="eRetry">Refazer as ${st.missed.length} que errei</button>`);
     if (st.rest.length) btns.push(`<button class="main" id="eNext">Próxima rodada (faltam ${st.rest.length})</button>`);
-    $("body").innerHTML = `<div class="sum"><p class="big">${st.hit}/${st.Q.length}</p><p class="q">${st.hit} de ${st.Q.length} certas${st.best >= 3 ? ` · melhor sequência: ${st.best}` : ""}.</p>${rows ? `<p class="why" style="margin-top:14px">${st.retry ? "Ainda errou (já estão marcadas para amanhã):" : "Onde você errou (já agendado para amanhã):"}</p>${rows}` : `<p class="why" style="margin-top:14px">Nenhum erro nesta rodada.</p>`}${btns.length ? `<div class="endb">${btns.join("")}</div>` : ""}</div>`;
+    $("body").innerHTML = `<div class="sum"><p class="big">${st.hit}/${st.Q.length}</p><p class="q">${st.hit} de ${st.Q.length} certas${st.best >= 3 ? ` · melhor sequência: ${st.best}` : ""}.</p>${rows ? `<p class="why" style="margin-top:14px">${st.retry ? "Ainda errou:" : "Onde você errou:"}</p>${rows}` : `<p class="why" style="margin-top:14px">Nenhum erro nesta rodada.</p>`}${btns.length ? `<div class="endb">${btns.join("")}</div>` : ""}</div>`;
     if ($("eRetry")) $("eRetry").onclick = () => { const L = S.shuffle(st.missed.slice()); const keep = st.rest; st.retry = true; clearTimeout(st.atmr); st.Q = L; st.rest = keep; st.i = 0; st.hit = 0; st.missed = []; st.streak = 0; show(); };
     if ($("eNext")) $("eNext").onclick = () => { st.retry = false; st.roundN++; st.best = 0; begin(st.rest); $("count").scrollIntoView({ behavior: "smooth", block: "start" }); };
   };
@@ -333,7 +333,7 @@ async function viewManage(open) {
   $("btUpd").onclick = async () => { $("updOut").innerHTML = "<p>Procurando…</p>"; try { const r = await navigator.serviceWorker.getRegistration(); if (r) await r.update(); setTimeout(updInfo, 1500); } catch (e) { $("updOut").innerHTML = `<p>Não consegui procurar agora (sem internet?).</p>`; } };
   $("btReset").onclick = e => ocupado(e.target, async () => { if ($("txReset").value.trim() !== "APAGAR") { $("resetOut").innerHTML = `<p class="er">Digite APAGAR para confirmar.</p>`; return; } await X.apagarConteudo(); await loadAll(); $("resetOut").innerHTML = `<p class="ok">Conteúdo apagado. Se foi engano, use Pontos de recuperação.</p>`; });
 }
-async function marcarBackup() { const v = new Date().toISOString(); respostasDesdeBackup = 0; PREF.set("ultimoBackup", v); await DB.run(["meta"], t => { t.put("meta", { k: "ultimoBackup", v }); t.put("meta", { k: "respostasDesdeBackup", v: 0 }); t.put("meta", { k: "ultimoBackupCompleto", v }); }).catch(() => {}); }
+async function marcarBackup() { const v = new Date().toISOString(); respostasDesdeBackup = 0; PREF.set("ultimoBackup", v); PREF.set("ultimoBackupCompleto", v); if ($("d_armaz") && $("d_armaz").open) armazInfo(); await DB.run(["meta"], t => { t.put("meta", { k: "ultimoBackup", v }); t.put("meta", { k: "respostasDesdeBackup", v: 0 }); t.put("meta", { k: "ultimoBackupCompleto", v }); }).catch(() => {}); }
 async function armazInfo(pedido) {
   const el = $("armazOut"); if (!el) return;
   const est = navigator.storage && navigator.storage.estimate ? await navigator.storage.estimate().catch(() => null) : null;
