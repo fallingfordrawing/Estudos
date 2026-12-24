@@ -119,10 +119,11 @@ export function montarCtx(base, o) {
     let n = porK.get(k);
     if (!n) {
       const inc = (o.incDe && o.incDe(mod)) || {};
-      n = { k, rel: l.relevancia, inc: inc.nivel, incNat: inc.natureza, dens: DN.get(mod) ?? null, mod, ordem: l.ordem ?? 0, teoria: base.teoria.get(materia + ":" + mod) ?? null, est: base.mem.get(k) || null, ultDia: null, dias7: 0, tam: 0, versoes: [], atu: materia === "atu", _v: 0 };
+      n = { k, rel: l.relevancia, inc: inc.nivel, incNat: inc.natureza, dens: DN.get(mod) ?? null, mod, ordem: l.ordem ?? 0, teoria: base.teoria.get(materia + ":" + mod) ?? null, est: base.mem.get(k) || null, ultDia: null, dias7: 0, tam: 0, versoes: [], atu: materia === "atu", prova: 5, _v: 0 };
       porK.set(k, n);
     }
     if (!n.rel && l.relevancia) n.rel = l.relevancia;
+    if (l.cobranca && l.cobranca.nivel < n.prova) n.prova = l.cobranca.nivel; // vale a cobrança mais forte entre as versões
     n.versoes.push({ u: l.uid, ultDia: ULT.get(l.uid) ?? null, ordem: l.ordem ?? 0 });
     n.ordem = Math.min(n.ordem, l.ordem ?? 0); n.tam += tam; n._v++;
   }

@@ -20,6 +20,7 @@ export const PADRAO = Object.freeze({
   pisoNovasRecentes: 0.35,                             // reserva flexível às novas da semana (sobra redistribuída)
   fracCobertura: 0.3,                                  // parte das novas reservada a núcleos antigos nunca vistos
   pisoCobertura: 0.15,                                 // 1.2.4: ~15% do bloco para núcleos antigos nunca vistos, além das novas da semana (era 8%, e as da semana o ocupavam inteiro)
+  pesoProva: { 1: 2, 2: 1.5, 3: 1.4, 4: 1.15, 5: 1 },
   expDens: 0.5, limDens: [0.5, 2],                     // 1.2.4: peso do tema por conhecimento (percentual do tema ÷ nº de conhecimentos que o cobrem), suavizado
   fimAltaAntes: 7,                                     // 1.2.4: relevância alta nunca apresentada, de teoria mais antiga, entra até 7 dias antes (as demais param nos 14)
   fimNovasAntes: 14, pNova: 0.3, adiantarDias: 2, adiantarFracao: 0.66, tamRef: 0, // 1.2.2: só adianta revisão que já cumpriu ~2/3 do intervalo
@@ -48,6 +49,9 @@ export const pesoInc = (n, P) => {
   const w = n.inc ? P.pesoInc[n.inc] ?? 1 : 1;
   return n.incNat === "inferencia" ? 1 + (w - 1) / 2 : w;
 };
+/** 1.2.11: como a Vunesp já cobrou o conhecimento (data.js › cobranca.nivel). Ordena o conteúdo NOVO dentro da mesma relevância; não entra nas revisões, na escolha da matéria nem nos limites. MANUAL_TECNICO §16. */
+export const pesoProva = (n, P) => P.pesoProva[n.prova] ?? 1;
+export const pesoNova = (n, P) => pesoInc(n, P) * pesoProva(n, P);
 // Urgência: combina R de hoje com R num alvo (véspera, limitada ao horizonte). Atraso maior → R menor → urgência maior.
 export function necessidade(n, dia, limite, P = PADRAO) {
   const est = n.est; if (!est) return 0;
@@ -142,7 +146,7 @@ export function portaNovas(ctx, ativos, P, frac = P.fracCapacidade) {
 function porModulo(lista, ativos, P) {
   const mods = new Map(), id = n => relDe(n) + "|" + n.mod;
   for (const n of ativos) { let x = mods.get(id(n)); if (!x) mods.set(id(n), x = { tot: 0, vis: 0 }); x.tot++; if (n.est) x.vis++; }
-  const vez = new Map(lista.map(x => { const q = mods.get(id(x.n)); return [x, ++q.vis / q.tot / pesoInc(x.n, P)]; }));
+  const vez = new Map(lista.map(x => { const q = mods.get(id(x.n)); return [x, ++q.vis / q.tot / pesoNova(x.n, P)]; }));
   return lista.slice().sort((a, b) => rank(a.n.rel) - rank(b.n.rel) || vez.get(a) - vez.get(b)); // empates seguem a ordem anterior
 }
 
@@ -201,8 +205,8 @@ export function planejarSessao(ctx) {
   const porPr = (a, b) => b.pr - a.pr || rank(a.n.rel) - rank(b.n.rel) || M.rNoDia(a.n.est, dia) - M.rNoDia(b.n.est, dia)
     || (a.n.ultDia ?? -1e9) - (b.n.ultDia ?? -1e9) || (a.n.ordem ?? 0) - (b.n.ordem ?? 0) || (a.n.k < b.n.k ? -1 : 1);
   // novas (decisão C): relevância → peso do tema por conhecimento (1.2.4) → teoria mais recente → ordem pedagógica
-  for (const l of [c.novRec, c.novCob]) for (const x of l) { x.rk = rank(x.n.rel); x.pi = pesoInc(x.n, P); }
-  const chN = x => x.rk ?? rank(x.n.rel), piN = x => x.pi ?? pesoInc(x.n, P);
+  for (const l of [c.novRec, c.novCob]) for (const x of l) { x.rk = rank(x.n.rel); x.pi = pesoNova(x.n, P); }
+  const chN = x => x.rk ?? rank(x.n.rel), piN = x => x.pi ?? pesoNova(x.n, P);
   const porNova = (a, b) => chN(a) - chN(b) || piN(b) - piN(a) || (b.n.teoria ?? -1e9) - (a.n.teoria ?? -1e9) || (a.n.ordem ?? 0) - (b.n.ordem ?? 0) || (a.n.k < b.n.k ? -1 : 1);
   for (const l of ["rec", "man", "dif", "gar", "adi"]) { c[l].sort(porPr); for (const x of c[l]) x.pool = l; }
   for (const x of c.novRec) x.pool = "rec"; for (const x of c.novCob) x.pool = "man";

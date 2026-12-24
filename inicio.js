@@ -213,8 +213,8 @@ function painel(H, { ordem, minDe, cen, concl, adicional }, pre) {
     });
     if (!sel.length) return erro("Marque pelo menos uma matéria.");
     if (sel.some(x => x.vazio)) return erro("Marque pelo menos um módulo nas matérias com módulos abertos.");
-    // não mudam o tempo padrão da matéria: estudo adicional de uma já concluída (o bloco de hoje continua concluído) e o tempo que só veio da sugestão
-    if (modo === "tempo") sel.forEach(x => { if (!concl.has(x.materia) && x.v !== x.sug) H.setPref("pref:min:" + x.materia, x.v); });
+    // não mudam o tempo padrão da matéria: estudo adicional de uma já concluída (o bloco de hoje continua concluído) e o tempo que só veio da sugestão, e uma sessão avulsa de menos de 5 min (abaixo do mínimo do padrão)
+    if (modo === "tempo") sel.forEach(x => { if (!concl.has(x.materia) && x.v !== x.sug && SS.minutosOk(x.v) === x.v) H.setPref("pref:min:" + x.materia, x.v); });
     if (modo === "livre") {
       const todas = []; for (const x of sel) todas.push(...await atividadesLivres(H, x));
       if (!todas.length) return erro("Não há atividades nesta seleção.");
