@@ -9,7 +9,8 @@ export const FEITA = "pref:teoriaV", AVISO = "pref:teoriaAviso", CRONO = "pref:c
 /** estudado (com data ou "sem lembrar a data") · praticado (anterior à 1.2.4, com aprendizado e sem data: segue liberado) · aguarda */
 export const estado = (r, hoje) => !r ? "aguarda" : r.teoria != null && r.teoria <= hoje ? "estudado" : r.situacao === "estudado" || r.situacao === "praticado" ? r.situacao : "aguarda";
 export const liberado = (r, hoje) => estado(r, hoje) !== "aguarda";
-const materiaDe = k => k.slice(0, k.indexOf(":"));
+/** Partes de "matéria:módulo" (materiaDe serve também para o uid "matéria:id"). */
+export const materiaDe = k => k.slice(0, k.indexOf(":")), moduloDaChave = k => k.slice(k.indexOf(":") + 1);
 
 /** Registra a teoria. v: {teoria: dia} (hoje ou passado), {situacao:"estudado"} (sem lembrar a data) ou {situacao:"aguarda"} (retira o registro: o aprendizado fica guardado e pausado). */
 export async function registrar(ks, v, hoje = today()) {

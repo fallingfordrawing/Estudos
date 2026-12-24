@@ -2,6 +2,7 @@
 // O gabarito só existe em variáveis do JavaScript: nada do DOM (atributos, classes, texto) o revela antes de "Confirmar resposta".
 import * as DB from "./db.js";
 import * as SS from "./sessao.js";
+import { regular } from "./memoria.js";
 import { today } from "./srs.js";
 
 const LETRAS = "ABCDE";
@@ -19,6 +20,10 @@ export function compararAlternativas(a, b, esc) {
   return { destaque: true, a: marca(wa, wb), b: marca(wb, wa) };
 }
 
+/** Desenho comum às duas gerações: alternativa com partes separadas por " | " e imagem da apostila (só imagem embutida no próprio banco). */
+export const alternativaHTML = (t, esc) => String(t).split(" | ").map(esc).join('<span class="sep">/</span>');
+export const figuraHTML = (Mt, nome, esc) => { const src = nome && Mt.imagens && Mt.imagens[nome]; return src && /^data:image\//.test(src) ? `<figure class="pic"><img src="${esc(src)}" alt="Imagem da apostila"></figure>` : ""; };
+
 export function criarQuiz(H) {
   const { $, esc, fmt, MATS } = H;
   let s = null, L = null, alts = [], certaId = "", tick = null, nTick = 0, pausado = false, autoTmr = null, ocupado = false, ativa = false;
@@ -30,7 +35,6 @@ export function criarQuiz(H) {
   /* ---------- dados ---------- */
   const lacunasG2 = async m => { if (!g2.has(m)) g2.set(m, (await DB.getAll("lacunas", "materia", m)).filter(SS.apresentavel)); return g2.get(m); };
   const lacuna = async u => { if (!lacs.has(u)) lacs.set(u, (await DB.get("lacunas", u)) || null); return lacs.get(u); };
-  const modDe = (Mt, l) => { const x = Mt._ass.get(l.assunto); return x ? x.modulo : null; };
   const aviso = h => H.aviso(h);
   const salvar = () => SS.salvarSessao(s).catch(e => aviso(`<b>Não consegui salvar a sessão.</b>${esc(e.message || e)}`));
   /** Grava a resposta e as que falharam antes (sem `a`: só as pendentes, ao abrir e ao encerrar uma sessão). */
@@ -47,7 +51,7 @@ export function criarQuiz(H) {
     b.replanejar = false; b.desdePlano = 0; b.tempoDesdePlano = 0;
     if (mat === "*") { b.planejado = true; if (!b.fila.length) b.fim = true; return; }
     const Mt = MATS.get(mat), base = await SS.carregarBase(mat, { dia: today(), lacs: await lacunasG2(mat) });
-    const o = { modulos: b.modulos ? new Set(b.modulos) : null, modDe: l => modDe(Mt, l), incDe: id => { const x = Mt._mods.get(id); return x && x.incidencia; }, limite: H.limite(), nMaterias: H.nMateriasG2(), minutos: 1 };
+    const o = Object.assign(SS.opcoesDe(Mt, H.limite(), H.nMateriasG2()), { modulos: b.modulos ? new Set(b.modulos) : null, minutos: 1 });
     b.planejado = true;
     if (s.modo === "sequencial") { b.fila = SS.listaSequencial(base, o); if (!b.fila.length) b.fim = true; return; }
     if (s.modo === "quantidade") {
@@ -73,7 +77,7 @@ export function criarQuiz(H) {
       if (!b.planejado || b.replanejar || !b.fila.length) { try { await planejarBloco(bi); } catch (e) { aviso(`<b>Não consegui montar a sessão.</b>${esc(e.message || e)}`); b.fim = true; } }
       if (b.fim || !b.fila.length) { b.fim = true; continue; }
       const it = b.fila.shift(), lac = await lacuna(it.u); if (!lac) continue;
-      const md = SS.modoDoItem(s, it), estAntes = md === "rev" || md === "nova" ? (await DB.get("memoria", it.k)) || null : null;
+      const md = SS.modoDoItem(s, it), estAntes = regular(md) ? (await DB.get("memoria", it.k)) || null : null;
       s.pos++;
       s.atual = { bi, u: it.u, k: it.k, pool: it.pool, tipo: it.tipo, md, pos: s.pos, rel: lac.relevancia || null, mat: SS.materiaDe(it.u), seed: s.id + ":" + s.pos, ordem: null, riscadas: [], sel: null, fase: "q", tq: 0, tc: 0, c: null, r: null, aplicou: false, estAntes };
       prepararAlts(lac); s.atual.ordem = alts.map(x => x.id);
@@ -86,21 +90,20 @@ export function criarQuiz(H) {
   }
 
   /* ---------- desenho ---------- */
-  const optHTML = t => String(t).split(" | ").map(esc).join('<span class="sep">/</span>');
-  const pic = (Mt, l) => { const src = l.imagem && Mt.imagens && Mt.imagens[l.imagem]; return src && /^data:image\//.test(src) ? `<figure class="pic"><img src="${esc(src)}" alt="Imagem da apostila"></figure>` : ""; };
+  const optHTML = t => alternativaHTML(t, esc);
   const enunciado = (preencher) => {
     let i = 0; const partes = String(L.resposta).split(" | ");
     return fmt(L.enunciado).replace(/___/g, () => preencher ? `<span class="blank good">${esc(partes[i++] ?? partes[partes.length - 1])}</span>` : '<span class="blank">&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;</span>');
   };
   function cabecalho() {
-    const a = A(), Mt = MATS.get(a.mat), mo = Mt._mods.get(modDe(Mt, L) || "");
+    const a = A(), Mt = MATS.get(a.mat), mo = Mt._mods.get(SS.moduloDe(Mt, L) || "");
     const txt = !mo ? "" : L.cabecalho === "numero" ? `Módulo ${mo.id}` : `Módulo ${mo.id} · ${mo.nome}`;
     $("qMat").textContent = Mt.nome; $("qMod").textContent = s.cfg.adicional || s.cfg.extra ? `Estudo adicional${txt ? " · " + txt : ""}` : txt;
   }
   function desenhar() {
     if (!ativa) return;
     const a = A(), Mt = MATS.get(a.mat); cabecalho();
-    $("qConteudo").innerHTML = `${pic(Mt, L)}<p class="qe" id="qE">${enunciado(false)}</p><div class="qalts" id="qAlts" role="group" aria-label="Alternativas">${alts.map((x, i) =>
+    $("qConteudo").innerHTML = `${figuraHTML(Mt, L.imagem, esc)}<p class="qe" id="qE">${enunciado(false)}</p><div class="qalts" id="qAlts" role="group" aria-label="Alternativas">${alts.map((x, i) =>
       `<div class="qalt" data-id="${x.id}"><button class="qa" data-id="${x.id}" aria-pressed="false"><span class="ql">${LETRAS[i]}</span><span class="qt">${optHTML(x.texto)}</span></button><button class="qx" data-x="${x.id}" aria-pressed="false"></button></div>`).join("")}</div><div id="qCorr" hidden></div>`;
     $("qSc").hidden = false; $("qFim").hidden = true; $("qFix").hidden = false;
     if (a.fase === "c") desenharCorrecao(); else { pintarAlts(); botao(); }
@@ -242,9 +245,8 @@ export function criarQuiz(H) {
     let dia = { minutos: 0, materias: 0, questoes: 0 }; try { dia = await SS.resumoDoDia(); } catch (e) {}
     const minSess = Math.round(s.totalMs / 60000), n = s.feitas.length, rep = s.feitas.filter(x => x.r === "erro" || x.r === "chute"), meta = pref("pref:meta", SS.PADRAO_META), bateu = dia.minutos >= meta;
     $("qSc").hidden = true; $("qFix").hidden = true; $("qOv").hidden = true; $("qFim").hidden = false; $("qTimer").hidden = true; $("qBar").style.width = "100%";
-    const plural = (k, a, b) => `${k} ${k === 1 ? a : b}`;
     const fe = new Set(s.feitas.map(x => x.u)), sobra = !(s.cfg.ordenado) || s.cfg.blocos[0].fila.some(i => !fe.has(i.u));
-    $("qFim").innerHTML = `<div class="qfimc"><h2>${bateu ? "Meta do dia concluída. Parabéns!" : "Bom trabalho!"}</h2><p class="qhoje">Hoje: ${dia.minutos} min, ${plural(dia.materias, "matéria", "matérias")}</p><p>Nesta sessão: ${plural(n, "questão", "questões")}${minSess ? ` em ${minSess} min` : ""}.</p><p class="hint" id="fResta" hidden></p>
+    $("qFim").innerHTML = `<div class="qfimc"><h2>${bateu ? "Meta do dia concluída. Parabéns!" : "Bom trabalho!"}</h2><p class="qhoje">Hoje: ${dia.minutos} min, ${SS.plural(dia.materias, "matéria", "matérias")}</p><p>Nesta sessão: ${SS.plural(n, "questão", "questões")}${minSess ? ` em ${minSess} min` : ""}.</p><p class="hint" id="fResta" hidden></p>
       <div class="qfb"><button class="qprim" id="fEnc">Encerrar por hoje</button>${s.modo === "repescagem" || !sobra ? "" : `<button id="fCont">${s.modo === "tempo" ? `Mais ${SS.EXTRA_MIN} minutos (opcional)<small>não muda sua meta do dia</small>` : "Continuar estudando"}</button>`}${rep.length && s.modo !== "repescagem" ? `<button id="fRep">Repescagem opcional (${rep.length})<small>não altera sua agenda</small></button>` : ""}</div></div>`;
     $("fEnc").onclick = () => { fechar(); H.sair(); };
     // o que ainda está no plano de hoje chega depois: a tela de encerramento não espera por ele nem depende dele
@@ -256,7 +258,6 @@ export function criarQuiz(H) {
       fechar(); iniciar(cfg);
     };
     if ($("fRep")) $("fRep").onclick = () => { const fila = rep.map(x => ({ u: x.u, k: x.k, pool: "man", tipo: "livre" })); fechar(); iniciar({ modo: "repescagem", blocos: [{ materia: "*", fila: SS.embaralharDet(fila, Date.now()) }] }); };
-    H.sessaoEncerrada();
   }
 
   /* ---------- montagem da tela ---------- */

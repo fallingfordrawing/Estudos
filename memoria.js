@@ -16,6 +16,8 @@ const FACTOR = rd(Math.exp(Math.log(0.9) / DECAY) - 1);
 
 // Resposta declarada → nota da memória (E4-04): chute = esquecimento; dúvida = Hard; acerto = Good
 export const NOTA = Object.freeze({ erro: 1, chute: 1, duvida: 2, acerto: 3 });
+/** Só as respostas da revisão inteligente (revisão ou nova) contam para memória, planejamento e estatísticas; treino livre e repescagem, não. */
+export const regular = md => md === "rev" || md === "nova";
 export const notaDe = r => NOTA[r] || 0;
 
 // Chave da memória: uma por núcleo (versões alternativas compartilham); sem núcleo, a própria atividade

@@ -3,15 +3,13 @@
 import * as SS from "./sessao.js";
 import * as MO from "./modulos.js";
 import { today } from "./srs.js";
-import { chips, incMeter, incHTML, minutosDe } from "./inicio.js";
+import { chips, incMeter, incHTML, ha } from "./inicio.js";
 
-const pl = (n, a, b) => `${n} ${n === 1 ? a : b}`;
-const ha = d => { const n = today() - d; return n <= 0 ? "hoje" : n === 1 ? "ontem" : `há ${n} dias`; };
-const { isoDeDia: iso, diaDeISO: deISO } = SS;
+const { isoDeDia: iso, diaDeISO: deISO, plural: pl, materiaDe, minutosDe } = SS, { moduloDaChave } = MO;
 const UI = { filtro: null, abertos: new Set(), multi: false, sel: new Set() }; // só em memória: a tela volta como estava
 const FILTROS = [["aguarda", "Aguardando"], ["estudado", "Estudados"], ["revisar", "Para revisar"]];
-const nomeDe = (H, k) => { const i = k.indexOf(":"), Mt = H.MATS.get(k.slice(0, i)), x = Mt && Mt._mods.get(k.slice(i + 1)); return x ? x.nome : ""; };
-const matDe = (H, k) => (H.MATS.get(k.slice(0, k.indexOf(":"))) || {}).nome || "";
+const nomeDe = (H, k) => { const Mt = H.MATS.get(materiaDe(k)), x = Mt && Mt._mods.get(moduloDaChave(k)); return x ? x.nome : ""; };
+const matDe = (H, k) => (H.MATS.get(materiaDe(k)) || {}).nome || "";
 
 /** Todos os módulos do app (sistema novo), na ordem da apostila: [{id, nome, ks}] */
 const porMateria = H => [...H.MATS.values()].map(M => ({ id: M.id, nome: M.nome, ks: (M.modulos || []).map(x => M.id + ":" + x.id).filter(k => H.MODN.has(k)) })).filter(m => m.ks.length);
@@ -53,11 +51,11 @@ function ligar(H, raiz, pronto) {
 export function teoriaInicio(H) {
   const { esc, PREF } = H; if (!H.MODN.size) return "";
   const av = PREF.get(MO.AVISO), algum = [...H.MODN.keys()].some(H.liberado), P = proximosTeoria(H); let h = "";
-  if (av && ((av.aguarda || []).length || (av.praticado || []).length)) { const a = (av.aguarda || []).filter(k => H.MODN.has(k) && !H.liberado(k)), p = (av.praticado || []).filter(k => H.MODN.has(k)), lista = ks => ks.slice(0, 6).map(k => `${esc(matDe(H, k))} ${esc(k.slice(k.indexOf(":") + 1))}`).join(", ") + (ks.length > 6 ? ` e mais ${ks.length - 6}` : "");
+  if (av && ((av.aguarda || []).length || (av.praticado || []).length)) { const a = (av.aguarda || []).filter(k => H.MODN.has(k) && !H.liberado(k)), p = (av.praticado || []).filter(k => H.MODN.has(k)), lista = ks => ks.slice(0, 6).map(k => `${esc(matDe(H, k))} ${esc(moduloDaChave(k))}`).join(", ") + (ks.length > 6 ? ` e mais ${ks.length - 6}` : "");
     h += `<div class="banner info discreto" id="tAviso"><b>Agora cada módulo entra no plano quando você registra a teoria.</b>${a.length ? `<br>${pl(a.length, "módulo sem data aguarda", "módulos sem data aguardam")} o registro: ${lista(a)}.` : ""}${p.length ? `<br>${pl(p.length, "módulo já praticado continua liberado", "módulos já praticados continuam liberados")}, sem data: ${lista(p)}.` : ""}<div class="hrow"><button data-irmod>Conferir módulos</button><button data-okmod>Entendi</button></div></div>`; }
   if (!P.ks.length) return h;
   const cab = P.semana ? `Próximos do cronograma (semana ${P.semana})` : "Próximo módulo de cada matéria";
-  const lista = P.ks.map(k => `<div class="tmod"><p><b>${esc(matDe(H, k))}</b> · ${esc(k.slice(k.indexOf(":") + 1))} ${esc(nomeDe(H, k))}</p>${botoes(esc(k))}</div>`).join("");
+  const lista = P.ks.map(k => `<div class="tmod"><p><b>${esc(matDe(H, k))}</b> · ${esc(moduloDaChave(k))} ${esc(nomeDe(H, k))}</p>${botoes(esc(k))}</div>`).join("");
   return h + (algum ? `<details class="box" id="tIni"><summary>Estudou teoria hoje?</summary><p class="hint">${cab}. Registrar libera a prática na hora, inclusive hoje.</p>${lista}<div class="hrow"><button class="sec" data-irmod>Ver todos os módulos</button></div></details>`
     : `<div class="box acolhe" id="tIni"><h2>Qual módulo você já estudou?</h2><p>As atividades entram no plano depois que você estuda a teoria na apostila. Registre o que já estudou e o app começa por aí.</p>${lista}<div class="hrow"><button class="pri" data-irmod>Ver todos os módulos</button></div></div>`);
 }
@@ -71,7 +69,7 @@ export function ligarTeoria(H, refazer) {
 
 /* ---------- aba Módulos ---------- */
 export async function viewModulos(H, r = {}) {
-  const { $, esc, MATS, PREF } = H, hoje = today(), M = porMateria(H);
+  const { $, PREF } = H, hoje = today(), M = porMateria(H);
   if (!M.length) { $("view").innerHTML = `<div class="box"><h2>Módulos</h2><p>As atividades ainda não foram importadas neste aparelho.</p><div class="hrow"><button class="pri" id="moImp">Ir para Ajustes</button></div></div>`; $("moImp").onclick = () => H.go({ v: "manage", open: "lacunas" }); return; }
   const info = new Map(), minDe = minutosDe(PREF), vale = H.tela();
   try { // o mesmo planejador da sessão, só leitura: última prática, motivos e recomendação
@@ -82,10 +80,15 @@ export async function viewModulos(H, r = {}) {
   const todos = M.flatMap(m => m.ks), n = { aguarda: 0, estudado: 0, revisar: 0 }, pede = k => { const e = info.get(k); return !!(H.liberado(k) && e && (e.vencidos || e.dif)); };
   todos.forEach(k => { if (H.liberado(k)) n.estudado++; else n.aguarda++; if (pede(k)) n.revisar++; });
   if (r.filtro) UI.filtro = r.filtro; if (!UI.filtro) UI.filtro = n.aguarda ? "aguarda" : "estudado";
+  desenharModulos(H, { M, info, todos, n, pede, minDe, hoje });
+}
+/** Desenha a aba com o que viewModulos leu. Trocar o filtro ou a seleção não muda os dados: só redesenha (relê se o dia virou). */
+function desenharModulos(H, D) {
+  const { $, esc, MATS } = H, { M, info, todos, n, pede, minDe, hoje } = D, trocar = () => today() === hoje ? desenharModulos(H, D) : viewModulos(H);
   const passa = k => UI.filtro === "aguarda" ? !H.liberado(k) : UI.filtro === "estudado" ? H.liberado(k) : pede(k);
   const datas = k => { const e = info.get(k), x = H.EST.get(k), s = MO.estado(x, hoje);
     return [s === "aguarda" ? "Aguardando a teoria" : x.teoria != null ? `Teoria ${SS.fmtDia(x.teoria)} (${ha(x.teoria)})` : s === "praticado" ? "Já praticado; data da teoria não registrada" : "Teoria estudada, sem data", s === "aguarda" ? (x && x.situacao === "aguarda" ? "prática anterior guardada" : "") : e && e.ultima != null ? `prática ${SS.fmtDia(e.ultima)} (${ha(e.ultima)})` : "ainda sem prática"].filter(Boolean).join(" · "); };
-  const linha = (k, cm) => { const id = k.slice(k.indexOf(":") + 1), Mt = MATS.get(k.slice(0, k.indexOf(":"))), mo = Mt._mods.get(id), e = info.get(k), lib = H.liberado(k), ind = lib && e ? e.indic.filter(x => x !== "hoje") : [], ek = esc(k);
+  const linha = (k, cm) => { const id = moduloDaChave(k), Mt = MATS.get(materiaDe(k)), mo = Mt._mods.get(id), e = info.get(k), lib = H.liberado(k), ind = lib && e ? e.indic.filter(x => x !== "hoje") : [], ek = esc(k);
     return `<div class="tmod${lib && e && e.plano ? " rec" : ""}" data-k="${ek}">${UI.multi ? `<label class="pkc"><input type="checkbox" class="tsel" value="${ek}" ${UI.sel.has(k) ? "checked" : ""}> <span>` : ""}<p class="tnm"><span><b>${lib && e && e.plano ? "★ " : ""}${cm ? esc(Mt.nome) + " · " : ""}${esc(id)}</b> ${esc(mo ? mo.nome : "")}</span>${incMeter(mo && mo.incidencia, esc)}</p>
       <p class="mdt">${esc(datas(k))}${lib && e ? ` · ${e.total - e.nunca} de ${pl(e.total, "conhecimento", "conhecimentos")} já vistos` : ` · ${pl(H.MODN.get(k), "atividade", "atividades")}`}</p>${ind.length || (lib && e && e.plano) ? `<p class="mchs">${lib && e && e.plano ? `<span class="mrec">${esc(SS.MOTIVOS.hoje)}</span> ` : ""}${chips(ind, esc, 3)}</p>` : ""}${UI.multi ? "</span></label>" : lib
       ? `<div class="hrow"><button type="button" class="sec" data-est="${ek}">Estudar</button><button type="button" class="sec" data-abrir="${ek}" aria-expanded="false">Corrigir data</button></div><div class="tdata" data-painel="${ek}" hidden></div>` : botoes(ek)}
@@ -101,15 +104,15 @@ export async function viewModulos(H, r = {}) {
     ${UI.multi ? `<div class="box tbar" id="moBar"><p><b id="moN">0 marcados</b></p><label class="pl">Data em que estudei<span><input type="date" id="moDt" max="${iso(hoje)}"></span></label><div class="hrow"><button class="pri" id="moOk">Registrar</button></div><p class="hint">Sem data, ficam como “já estudei, sem lembrar a data”.</p></div>` : ""}
     <div class="aviso-mo" id="moMsg" role="status" hidden></div>`;
   const v = $("view"), de = () => { const y = scrollY; return viewModulos(H).then(() => scrollTo(0, y)); };
-  v.querySelectorAll("[data-f]").forEach(b => b.onclick = () => { UI.filtro = b.dataset.f; UI.multi = false; UI.sel.clear(); viewModulos(H); });
+  v.querySelectorAll("[data-f]").forEach(b => b.onclick = () => { UI.filtro = b.dataset.f; UI.multi = false; UI.sel.clear(); trocar(); });
   v.querySelectorAll(".tmat").forEach(d => d.addEventListener("toggle", () => UI.abertos[d.open ? "add" : "delete"](UI.filtro + d.dataset.m)));
-  v.querySelectorAll("[data-est]").forEach(b => b.onclick = () => { const k = b.dataset.est, m = k.slice(0, k.indexOf(":")); H.iniciarSessao({ modo: "tempo", blocos: [{ materia: m, minutos: minDe(m), modulos: [k.slice(m.length + 1)] }] }); });
-  const msg = (ks, x, antes) => { const e = $("moMsg"); if (!e) return; const q = ks.length === 1 ? `${matDe(H, ks[0])} ${ks[0].slice(ks[0].indexOf(":") + 1)}` : pl(ks.length, "módulo", "módulos");
+  v.querySelectorAll("[data-est]").forEach(b => b.onclick = () => { const k = b.dataset.est, m = materiaDe(k); H.iniciarSessao({ modo: "tempo", blocos: [{ materia: m, minutos: minDe(m), modulos: [moduloDaChave(k)] }] }); });
+  const msg = (ks, x, antes) => { const e = $("moMsg"); if (!e) return; const q = ks.length === 1 ? `${matDe(H, ks[0])} ${moduloDaChave(ks[0])}` : pl(ks.length, "módulo", "módulos");
     e.innerHTML = `<span>${esc(x.situacao === "aguarda" ? `${q}: fora do plano até registrar a teoria. A prática ficou guardada.` : `${q}: teoria registrada. Já pode praticar.`)}</span>${antes ? `<button type="button" class="sec" id="moDesf">Desfazer</button>` : ""}`; e.hidden = false;
     if (antes) $("moDesf").onclick = async () => { await H.desfazerTeoria(ks, antes); await de(); };
     setTimeout(() => { if (e.isConnected) e.hidden = true; }, 8000); };
   const gravar = ligar(H, v, async (ks, x, antes) => { UI.multi = false; UI.sel.clear(); await de(); msg(ks, x, antes); });
-  if ($("moMulti")) $("moMulti").onclick = () => { UI.multi = !UI.multi; UI.sel.clear(); viewModulos(H); };
+  if ($("moMulti")) $("moMulti").onclick = () => { UI.multi = !UI.multi; UI.sel.clear(); trocar(); };
   if (UI.multi) {
     const conta = () => { $("moN").textContent = pl(UI.sel.size, "marcado", "marcados"); $("moOk").disabled = !UI.sel.size; };
     v.querySelectorAll(".tsel").forEach(c => c.onchange = () => { UI.sel[c.checked ? "add" : "delete"](c.value); conta(); });
@@ -120,7 +123,8 @@ export async function viewModulos(H, r = {}) {
 }
 
 /* ---------- Ajustes: cronograma previsto (opcional) ---------- */
-export const cronogramaHTML = H => { const c = H.PREF.get(MO.CRONO); return `<p>Arquivo <span class="mono">tj-cronograma</span>, opcional: diz em que ordem você pretende estudar a teoria. Serve para sugerir o próximo módulo e para a simulação até a prova. <b>Nunca libera um módulo</b>: isso só acontece quando você registra a teoria. Fica só neste aparelho e no seu backup.</p><p class="hint" id="croSt">${c ? `Guardado: ${H.esc(c.nome || "cronograma")} · ${pl(c.semanas.length, "semana", "semanas")}, ${pl(c.semanas.flat().length, "módulo", "módulos")}.` : "Nenhum cronograma guardado."}</p><div class="hrow"><button id="btCro">Escolher arquivo</button>${c ? `<button id="btCroX">Retirar</button>` : ""}</div><div id="croOut"></div>`; };
+export const cronogramaTexto = c => `Guardado: ${c.nome || "cronograma"} · ${pl(c.semanas.length, "semana", "semanas")}, ${pl(c.semanas.flat().length, "módulo", "módulos")}.`;
+export const cronogramaHTML = H => { const c = H.PREF.get(MO.CRONO); return `<p>Arquivo <span class="mono">tj-cronograma</span>, opcional: diz em que ordem você pretende estudar a teoria. Serve para sugerir o próximo módulo e para a simulação até a prova. <b>Nunca libera um módulo</b>: isso só acontece quando você registra a teoria. Fica só neste aparelho e no seu backup.</p><p class="hint" id="croSt">${c ? H.esc(cronogramaTexto(c)) : "Nenhum cronograma guardado."}</p><div class="hrow"><button id="btCro">Escolher arquivo</button>${c ? `<button id="btCroX">Retirar</button>` : ""}</div><div id="croOut"></div>`; };
 export function importarCronograma(H, f, out) {
   try { if (f.erro) throw new Error(f.erro); const c = MO.lerCronograma(f.obj); H.setPref(MO.CRONO, c); out.innerHTML = `<p class="ok">Cronograma guardado: ${pl(c.semanas.length, "semana", "semanas")} e ${pl(c.semanas.flat().length, "módulo", "módulos")}. Nenhum módulo foi liberado.</p>`; return true; }
   catch (e) { out.innerHTML = `<div class="banner err"><b>${H.esc(f.nome || "Arquivo")}</b>${H.esc(e.message || e)}</div>`; return false; }

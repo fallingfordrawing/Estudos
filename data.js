@@ -2,11 +2,11 @@
 // Todo JSON recebido é tratado SOMENTE como dado: nada é executado, nada altera o código.
 import * as DB from "./db.js";
 import { mergeAlias, migrateV3, today, hash } from "./srs.js";
+import { FEITA } from "./modulos.js";
 
 export const FORMATOS = { lacunas: "tj-lacunas", correcoes: "tj-correcoes", historico: "tj-historico", backup: "tj-backup", incidencia: "tj-incidencia" };
 // Versão de cada formato que este app conhece (1.2.0: banco de lacunas e backup passam a ter a versão 2; v1 continua aceita)
 export const VF = { lacunas: 2, correcoes: 1, historico: 1, backup: 2, indice: 1, incidencia: 1 };
-export const VERSAO_FORMATO = 1; // formatos que continuam na versão 1 (histórico, correções, índice)
 const MAX_TXT = 6000;
 const RX_MAT = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const RX_ID = /^[a-z0-9]{1,16}$/;
@@ -200,6 +200,13 @@ async function podarRecuperacao(max = 5) {
   if (ks.length > max) await DB.run(["recuperacao"], t => ks.slice(0, ks.length - max).forEach(k => t.del("recuperacao", k)));
 }
 const chavesDe = M => [M && M.legado && M.legado.chaveArtefato, M && M.legado && M.legado.chaveAntiga].filter(Boolean);
+/** Para onde vai um progresso guardado sem atividade: {id, v} já no formato atual, passando pelo índice antigo da matéria e pelos ids trocados (aliases). */
+function destinoOrfao(o, M, ativos) {
+  let id = o.id, v = o.v; const al = M.aliases || {};
+  if (!o.v4 && o.app && o.app === (M.legado || {}).chaveAntiga) { id = (M.legadoIndice || {})[o.id]; v = id ? migrateV3({ it: { [o.id]: o.v } }, M.legadoIndice)[id] : null; }
+  if (id && !ativos.has(id) && al[id]) id = al[id];
+  return { id, v };
+}
 const snapDe = est => ({ materias: Object.values(est).map(x => x.mat).filter(Boolean), lacunas: Object.values(est).flatMap(x => x.lac), arquivadas: Object.values(est).flatMap(x => x.arq), progresso: Object.values(est).flatMap(x => x.prog), orfaos: Object.values(est).flatMap(x => x.orf) });
 function registrar(t, tipo, resumo) { t.add("registro", { quando: new Date().toISOString(), tipo, resumo }); }
 
@@ -224,7 +231,7 @@ export async function planejarLacunas(o, nomeArquivo) {
   const est = await estadoMaterias(ids);
   const plano = { tipo: "lacunas", arquivo: nomeArquivo || "", v2, porMateria: {}, invalidas: [], duplicadasNoArquivo: [], ops: [] };
   const vistos = new Map();
-  for (const m of ids) plano.porMateria[m] = { id: m, nome: mats[m].nome, nova: !est[m].mat, novas: [], iguais: 0, alteradas: [], arquivadasNoAparelho: [], ausentes: [], possiveisDuplicatas: [], orfaosResolviveis: 0, mat: null };
+  for (const m of ids) plano.porMateria[m] = { id: m, nome: mats[m].nome, nova: !est[m].mat, novas: [], iguais: 0, alteradas: [], arquivadasNoAparelho: [], ausentes: [], possiveisDuplicatas: [], mat: null };
   o.lacunas.forEach((L, i) => {
     const m = L && L.materia;
     if (!mats[m]) { plano.invalidas.push({ i, id: L && L.id, materia: m, erros: [`matéria ${m} não está no arquivo`] }); return; }
@@ -257,7 +264,6 @@ export async function planejarLacunas(o, nomeArquivo) {
     P.ausentes = E.lac.filter(x => !noArquivo.has(x.id)).map(x => x.uid);
     P.acaoAusentes = "manter";
     P.doArquivo = Object.assign(limpaMat(mats[m]), { imagens: imgsM }); P.mat = mesclarMat(E.mat, P.doArquivo);
-    P.orfaosResolviveis = E.orf.length;
     // proteção entre gerações: atividades da geração 2 nunca recebem progresso do sistema anterior (aliases/MIG2, órfãos)
     const ger = new Map(E.lac.concat(E.arq).map(x => [x.id, geracaoDe(x)]));
     for (const [u, L] of vistos) if (u.startsWith(m + ":") && !plano.invalidas.some(x => x.materia === m && x.id === L.id)) ger.set(L.id, geracaoDe(L));
@@ -350,13 +356,11 @@ export async function aplicarLacunas(plano) {
         t.del("progresso", p.uid); t.put("progresso", rec); res.progressoAliases++;
       }
       // órfãos desta matéria (ou da chave do artefato dela) que agora têm lacuna correspondente
-      const chaves = [mat.legado && mat.legado.chaveArtefato, mat.legado && mat.legado.chaveAntiga].filter(Boolean);
+      const chaves = chavesDe(mat);
       const cand = E.orf.concat(soltos.filter(x => chaves.includes(x.app)));
       for (const o of cand) {
         if (!REPROC.includes(o.motivo)) continue;
-        let id = o.id, v = o.v;
-        if (o.app && mat.legado && o.app === mat.legado.chaveAntiga && !o.v4) { id = (mat.legadoIndice || {})[o.id]; v = id ? migrateV3({ it: { [o.id]: o.v } }, mat.legadoIndice)[id] : null; }
-        if (id && !ativos.has(id) && al[id]) id = al[id];
+        const { id, v } = destinoOrfao(o, mat, ativos);
         if (!id || !v || !ativos.has(id) || (P.gen2 && P.gen2.has(id))) { if (!o.materia) t.put("orfaos", Object.assign({}, o, { materia: m })); continue; }
         const c = prog.get(id);
         const cl = classificar(c ? toArr(c) : null, v);
@@ -408,10 +412,10 @@ async function lerHistorico(o) {
   } else if (fmt === FORMATOS.historico) {
     if ((o.versaoFormato || 0) > VF.historico) throw new Error("Histórico de uma versão mais nova do app. Atualize o app antes.");
     if (!o.materias || typeof o.materias !== "object") throw new Error("Histórico sem matérias.");
-    for (const [m, g] of Object.entries(o.materias)) { if (!g || typeof g.it !== "object") continue; grupos.push({ materia: mats.some(x => x.id === m) ? m : null, app: (g.legado && g.legado.chaveArtefato) || "", materiaArquivo: m, nome: g.nome || m, exportado: o.exportadoEm || null, it: g.it, v3: false }); }
+    for (const [m, g] of Object.entries(o.materias)) { if (!g || typeof g.it !== "object") continue; grupos.push({ materia: mats.some(x => x.id === m) ? m : null, app: (g.legado && g.legado.chaveArtefato) || "", nome: g.nome || m, exportado: o.exportadoEm || null, it: g.it, v3: false }); }
   } else if (fmt === FORMATOS.backup) {
     const by = {}; (o.progresso || []).forEach(r => { if (r && r.materia && r.id) (by[r.materia] = by[r.materia] || {})[r.id] = [r.s, r.p, r.due, r.ok, r.err]; });
-    for (const [m, it] of Object.entries(by)) grupos.push({ materia: mats.some(x => x.id === m) ? m : null, app: "", materiaArquivo: m, nome: m, exportado: o.criadoEm || null, it, v3: false });
+    for (const [m, it] of Object.entries(by)) grupos.push({ materia: mats.some(x => x.id === m) ? m : null, app: "", nome: m, exportado: o.criadoEm || null, it, v3: false });
   } else throw new Error("Este arquivo não é um histórico reconhecido.");
   return { grupos, mats };
 }
@@ -502,8 +506,7 @@ export async function exportarHistorico(materiaId) {
 // Ficam de fora, como no v1: pontos de recuperação, registro de operações e as marcas de controle do próprio backup
 // (restaurá-las liberaria a trava de backup sem um backup novo). Nada disso faz parte do estado de estudo.
 const DADOS_V1 = ["materias", "lacunas", "arquivadas", "progresso", "orfaos"];
-const PLANO_DIA = "pref:planoDia"; // lista de matérias sugeridas hoje: refeita a cada dia, não entra em backup nem em ponto de recuperação
-const TEORIA_FEITA = "pref:teoriaV"; // 1.2.4: marca da passagem para “teoria libera o módulo” (modulos.js)
+export const PLANO_DIA = "pref:planoDia"; // lista de matérias sugeridas hoje: refeita a cada dia, não entra em backup nem em ponto de recuperação
 const CONTROLE_META = ["ultimoBackup", "ultimoBackupCompleto", "respostasDesdeBackup", PLANO_DIA];
 const metaPersistente = x => !!x && typeof x.k === "string" && !CONTROLE_META.includes(x.k);
 const TODAS = DADOS_V1.concat(DB.STORES_NOVAS);
@@ -609,7 +612,7 @@ export async function restaurarPonto(n, opcoes = {}) {
   }
   // 1.2.0: pontos “tudo” guardam também as stores novas e o meta persistente (`novas`); pontos antigos, sem `novas`, não as tocam
   await DB.run(TODAS.concat(["recuperacao", "registro", "meta"]), t => {
-    t.del("meta", PLANO_DIA); if (!d.soProgresso) t.put("meta", { k: TEORIA_FEITA, v: 0 }); // o ponto pode ser anterior à 1.2.4: confere de novo os módulos sem data (sem repetir o aviso)
+    t.del("meta", PLANO_DIA); if (!d.soProgresso) t.put("meta", { k: FEITA, v: 0 }); // o ponto pode ser anterior à 1.2.4: confere de novo os módulos sem data (sem repetir o aviso)
     pontoRecuperacao(t, `Antes de voltar ao ponto de ${new Date(r.criadoEm).toLocaleString("pt-BR")}`, r.escopo === "tudo" ? null : r.materias, d.soProgresso ? { materias: [], lacunas: [], arquivadas: [], progresso: atual.progresso, orfaos: [], soProgresso: true } : r.escopo === "tudo" ? snapTudo(atual) : { materias: atual.materias, lacunas: atual.lacunas, arquivadas: atual.arquivadas, progresso: atual.progresso, orfaos: atual.orfaos, orfaosAusentes: ausentes, novas: novasAtual });
     if (r.escopo === "tudo") {
       DADOS_V1.forEach(s => t.clear(s));
@@ -694,7 +697,7 @@ export async function aplicarIncidencia(plano) {
 const OPS = ["editar", "adicionar", "arquivar", "restaurar", "excluir", "editar-materia"];
 export async function planejarCorrecoes(o, nomeArquivo) {
   if (detectar(o) !== FORMATOS.correcoes) throw new Error("Este arquivo não é um arquivo de correções (formato tj-correcoes).");
-  if ((o.versaoFormato || 0) > VERSAO_FORMATO) throw new Error("Correções feitas para uma versão mais nova do app. Atualize o app antes.");
+  if ((o.versaoFormato || 0) > VF.correcoes) throw new Error("Correções feitas para uma versão mais nova do app. Atualize o app antes.");
   if (!Array.isArray(o.operacoes) || !o.operacoes.length) throw new Error("Nenhuma operação no arquivo.");
   const mats = new Map((await DB.getAll("materias")).map(m => [m.id, m]));
   const cache = {};
@@ -784,7 +787,7 @@ export async function verificarIntegridade() {
   const [mats, lac, arq, prog, orf] = await Promise.all(["materias", "lacunas", "arquivadas", "progresso", "orfaos"].map(s => DB.getAll(s)));
   const M = new Map(mats.map(m => [m.id, m]));
   const problemas = [];
-  const add = (tipo, txt, reparo) => problemas.push({ tipo, txt, reparo });
+  const add = (tipo, txt) => problemas.push({ tipo, txt });
   mats.forEach(m => { const e = validarMateria(m); if (e.length) add("materia", `Matéria ${m.id}: ${e.join("; ")}`); });
   const existe = new Set();
   for (const [lista, nome] of [[lac, "Lacuna"], [arq, "Arquivada"]]) for (const L of lista) {
@@ -798,12 +801,10 @@ export async function verificarIntegridade() {
   arq.forEach(L => { if (ativos.has(L.uid)) add("lacuna", `${L.uid} está ativa e arquivada ao mesmo tempo`); });
   const semLacuna = [];
   prog.forEach(r => { if (!valido(toArr(r)) || r.uid !== uidOf(r.materia, r.id)) add("progresso", `Progresso ${r.uid}: valores inválidos`); if (!existe.has(r.uid)) semLacuna.push(r); });
-  if (semLacuna.length) add("progresso", `${semLacuna.length} registros de progresso sem lacuna correspondente`, "orfanizar");
-  const est = navigator.storage && navigator.storage.estimate ? await navigator.storage.estimate().catch(() => null) : null;
-  const persist = navigator.storage && navigator.storage.persisted ? await navigator.storage.persisted().catch(() => null) : null;
+  if (semLacuna.length) add("progresso", `${semLacuna.length} registros de progresso sem lacuna correspondente`);
   const novas = await Promise.all(DB.STORES_NOVAS.map(s => DB.count(s)));
   const contagem = { materias: mats.length, lacunas: lac.length, arquivadas: arq.length, progresso: prog.length, orfaos: orf.length }; DB.STORES_NOVAS.forEach((s, i) => { contagem[s] = novas[i]; });
-  return { problemas, contagem, semLacuna, armazenamento: est, persistente: persist, verificadoEm: new Date().toISOString() };
+  return { problemas, contagem, semLacuna };
 }
 export async function orfanizarSemLacuna(regs) {
   const agora = new Date().toISOString();
@@ -828,9 +829,7 @@ export async function reconciliarOrfaos() {
     const local = new Map(prog.map(r => [r.id, toArr(r)]));
     const ops = [];
     for (const o of meus) {
-      let id = o.id, v = o.v;
-      if (!o.v4 && o.app && o.app === (M.legado || {}).chaveAntiga) { id = (M.legadoIndice || {})[o.id]; v = id ? migrateV3({ it: { [o.id]: o.v } }, M.legadoIndice)[id] : null; }
-      if (id && !ativos.has(id) && (M.aliases || {})[id]) id = M.aliases[id];
+      const { id, v } = destinoOrfao(o, M, ativos);
       if (!id || !v || !ativos.has(id) || g2.has(uidOf(M.id, id))) continue;
       const c = classificar(local.get(id) || null, v);
       if (c === "conflito") { conflitos++; ops.push({ o, id, conflito: true }); continue; }

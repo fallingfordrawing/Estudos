@@ -3,11 +3,14 @@
 import * as M from "./memoria.js";
 import * as P from "./plano.js";
 
-export const REG = md => md === "rev" || md === "nova";
+export const REG = M.regular;
 export const MIN_RESP = 10, MIN_ATIV = 5, MIN_DIAS = 2;
 export const classe = r => r.r === "chute" ? "chute" : r.r === "duvida" ? "duvida" : r.r === "erro" || r.c === 0 ? "erro" : "normal";
 export const janela = (hoje, n = 7) => ({ de: hoje - n + 1, ate: hoje });          // semana = últimos 7 dias (incluindo hoje)
 const dentro = (r, j) => r.d >= j.de && r.d <= j.ate;
+/** Listas por chave, na ordem em que aparecem; e por módulo ("matéria:módulo"), sem as respostas de atividades que saíram do app. */
+const agrupar = (L, de) => { const m = new Map(); for (const r of L) { const k = de(r), X = m.get(k); if (X) X.push(r); else m.set(k, [r]); } return m; };
+const porModulo = (rows, lac) => agrupar(rows.filter(r => lac.get(r.u)), r => r.u.split(":")[0] + ":" + lac.get(r.u).mod);
 
 /** Resumo de um conjunto de respostas: constância (dias, tempo) separada de desempenho (classes). */
 export function resumo(rows, j) {
@@ -20,9 +23,7 @@ export function resumo(rows, j) {
 /** Conhecimento recuperado: erro anterior (regular) seguido de acerto normal (sem dúvida/chute, regular) em OUTRO dia.
  *  Cada erro só pode ser "consumido" uma vez; cada núcleo conta no máximo uma vez por janela. Não significa dominado. */
 export function recuperados(rows, j) {
-  const por = new Map();
-  for (const r of rows) if (REG(r.md)) { if (!por.has(r.k)) por.set(r.k, []); por.get(r.k).push(r); }
-  const out = [];
+  const por = agrupar(rows.filter(r => REG(r.md)), r => r.k), out = [];
   for (const [k, L] of por) {
     L.sort((a, b) => a.t - b.t);
     let erroDia = null, achou = null;
@@ -56,8 +57,7 @@ const PESO = { erro: 1, chute: 0.6, duvida: 0.3, normal: 0 }, RELP = { alta: 1.2
 /** Diagnóstico semanal: até 2 módulos com resp ≥ 10, ≥ 5 núcleos distintos (versões do mesmo núcleo contam uma vez). Em um único dia só aparece dificuldade inicial; recorrência exige dias diferentes.
  *  lac: Map u -> {mod, ass, ref, rel}. Sem dados suficientes: lista vazia (a tela informa de forma neutra). */
 export function diagnostico(rows, lac, hoje, n = 2) {
-  const j = janela(hoje), W = rows.filter(r => REG(r.md) && dentro(r, j)), por = new Map();
-  for (const r of W) { const l = lac.get(r.u); if (!l) continue; const id = r.u.split(":")[0] + ":" + l.mod; if (!por.has(id)) por.set(id, []); por.get(id).push(r); }
+  const j = janela(hoje), W = rows.filter(r => REG(r.md) && dentro(r, j)), por = porModulo(W, lac);
   const res = [];
   for (const [id, L] of por) {
     const nuc = new Set(L.map(r => r.k)), dias = new Set(L.map(r => r.d));
@@ -67,7 +67,7 @@ export function diagnostico(rows, lac, hoje, n = 2) {
     const recor = [...kd.values()].filter(d => d.size >= 2).length;
     const taxa = (soma + 1) / (L.length + 4), score = (taxa + 0.1 * recor / nuc.size) * (rel / L.length);
     const ind = new Set(), ass = new Map();
-    for (const k of nuc) for (const x of indicios(L.filter(r => r.k === k))) ind.add(x);
+    for (const X of agrupar(L, r => r.k).values()) for (const x of indicios(X)) ind.add(x);
     for (const r of L) if (classe(r) !== "normal") { const l = lac.get(r.u); const a = l.ass || "—"; if (!ass.has(a)) ass.set(a, { n: 0, refs: new Set() }); const e = ass.get(a); e.n++; if (l.ref) e.refs.add(l.ref); }
     res.push({ id, umDia: dias.size < MIN_DIAS, score, resp: L.length, nucleos: nuc.size, dias: dias.size, indicios: [...ind], assuntos: [...ass].sort((a, b) => b[1].n - a[1].n).slice(0, 3).map(([a, e]) => ({ ass: a, paginas: [...e.refs].slice(0, 3) })) });
   }
@@ -99,7 +99,7 @@ export function evolucao(rows, hoje) {
   const R = rows.filter(r => REG(r.md)).sort((a, b) => a.t - b.t), o = { primeiro: { n: 0, ok: 0 }, revisao: { n: 0, ok: 0 }, passo: 1, pontos: [] };
   if (!R.length) return o;
   const visto = new Set(); for (const r of R) { const g = visto.has(r.k) ? o.revisao : o.primeiro; visto.add(r.k); g.n++; if (seguro(r)) g.ok++; }
-  const ini = Math.min(...R.map(r => r.d)), hist = hoje - ini + 1; o.passo = hist <= 14 ? 1 : 7;
+  const ini = R.reduce((m, r) => Math.min(m, r.d), Infinity), hist = hoje - ini + 1; o.passo = hist <= 14 ? 1 : 7;
   const np = Math.min(o.passo === 1 ? 14 : 10, Math.ceil(hist / o.passo)), ultima = new Map(); let i = 0;
   for (let p = np - 1; p >= 0; p--) {
     const ate = hoje - p * o.passo, de = ate - o.passo + 1; let resp = 0;
@@ -146,13 +146,12 @@ export const GRUPO = { confundi: "pessoal", certeza: "pessoal", duas: "analise",
 
 /** Relatório compacto para o Claude (tj-relatorio v1): sem enunciados nem alternativas; só ids, contagens e indícios. */
 export function relatorio(rows, lac, sinal, marcadas, hoje, dias = 28, agora = new Date().toISOString()) {
-  const j = janela(hoje, dias), W = rows.filter(r => REG(r.md) && dentro(r, j)), por = new Map();
-  for (const r of W) { const l = lac.get(r.u); if (!l) continue; const id = r.u.split(":")[0] + ":" + l.mod; if (!por.has(id)) por.set(id, []); por.get(id).push(r); }
+  const j = janela(hoje, dias), W = rows.filter(r => REG(r.md) && dentro(r, j)), por = porModulo(W, lac);
   const modulos = [];
   for (const [id, L] of por) {
     const [materia, modulo] = [id.slice(0, id.indexOf(":")), id.slice(id.indexOf(":") + 1)], s = resumo(L), ind = new Set(), dif = [];
-    for (const k of new Set(L.map(r => r.k))) for (const x of indicios(L.filter(r => r.k === k))) ind.add(x);
-    const pu = new Map(); for (const r of L) { if (!pu.has(r.u)) pu.set(r.u, []); pu.get(r.u).push(r); }
+    for (const X of agrupar(L, r => r.k).values()) for (const x of indicios(X)) ind.add(x);
+    const pu = agrupar(L, r => r.u);
     for (const [u, X] of pu) {
       const er = X.filter(r => classe(r) === "erro"), dv = X.filter(r => classe(r) === "duvida").length, ch = X.filter(r => classe(r) === "chute").length, dd = new Set(er.map(r => r.d)).size;
       if (dd < 2 && dv + ch < 2) continue;

@@ -29,7 +29,10 @@ export const PADRAO = Object.freeze({
 });
 const REL = ["alta", "media", "baixa"];
 const rank = r => Math.max(REL.indexOf(r || "media"), 0);
-const relDe = n => REL.includes(n.rel) ? n.rel : "media";
+/** Relevância que falta ou é desconhecida vale "media". */
+export const relDe = n => REL.includes(n.rel) ? n.rel : "media";
+/** Quanto uma questão deste tamanho demora em relação à típica da matéria (0,75 a 1,6). O mesmo fator normaliza os tempos medidos e estima o custo. */
+export const fatorTam = (tam, ref) => ref && tam ? Math.min(Math.max(tam / ref, 0.75), 1.6) : 1;
 export const retencaoDe = (n, P = PADRAO) => P.ret[relDe(n)];
 
 // Período das cotas pela distância até a data-limite (véspera da prova)
@@ -165,9 +168,9 @@ function intercalar(lista, frac, feitas = { alta: 0, media: 0 }) {
 export function planejarSessao(ctx) {
   const P = { ...PADRAO, ...(ctx.params || {}) };
   const { dia, limite } = ctx, B = ctx.minutos * 60, seg = ctx.segResp;
-  const custo = n => seg * (P.tamRef && n.tam ? Math.min(Math.max(n.tam / P.tamRef, 0.75), 1.6) : 1);
+  const custo = n => seg * fatorTam(n.tam, P.tamRef);
   const per = periodo(dia, limite), q = P.cotas[per];
-  const ativos = ctx.nucleos.filter(n => n.ativo !== false);
+  const ativos = ctx.nucleos;
   const porta = portaNovas(ctx, ativos, P);
   const fimNovas = limite != null && dia > limite - P.fimNovasAntes;
   const consolidacao = limite != null && limite - dia < P.diasConsolidacao;
@@ -280,7 +283,7 @@ export function planejarSessao(ctx) {
  */
 export function estimarCobertura(ctx) {
   const P = { ...PADRAO, ...(ctx.params || {}) };
-  const ativos = ctx.nucleos.filter(n => n.ativo !== false);
+  const ativos = ctx.nucleos;
   const nunca = { alta: 0, media: 0, baixa: 0 }; for (const n of ativos) if (!n.est) nunca[relDe(n)]++;
   if (ctx.limite == null) return { cabem: null, nunca, cobertura: null };
   const semanas = Math.max(0, (ctx.limite - P.fimNovasAntes - ctx.dia) / 7);
@@ -302,8 +305,9 @@ export const QUESTOES_PADRAO = 5;
 // Parte das questões que a memorização consegue decidir. Português: 147 das 306 questões do banco tratam de tópico gramatical identificável (≈ 0,5; o resto é interpretação e uso).
 // Matemática e Raciocínio Lógico: sem medida ainda; 0,3 é HIPÓTESE declarada (fórmulas, propriedades e reconhecimento; o cálculo é treinado fora do app). As demais: 1.
 export const TREINAVEL = Object.freeze({ lp: 0.5, mat: 0.3, rl: 0.3 });
-/** Questões da prova ao alcance do app nesta matéria. */
-export const questoesApp = id => (QUESTOES_PROVA[id] ?? QUESTOES_PADRAO) * (TREINAVEL[id] ?? 1);
+/** Questões da matéria na prova e quantas delas estão ao alcance do app. */
+export const questoesDe = id => QUESTOES_PROVA[id] ?? QUESTOES_PADRAO;
+export const questoesApp = id => questoesDe(id) * (TREINAVEL[id] ?? 1);
 /** o: {valor: questões da prova que o conteúdo rende (SS.valorProva), fatia: tempo recente ÷ fatia da prova (fatiaTempo), ultima: dia da última prática ou null, minutos: bloco}. Devolve {score, partes, n}. */
 export function avaliarMateria(ctx, o = {}) {
   const P = { ...PADRAO, ...(ctx.params || {}) }, R = REF_MATERIA, { dia } = ctx, B = (o.minutos || 15) * 60, seg = ctx.segMedio || ctx.segResp;

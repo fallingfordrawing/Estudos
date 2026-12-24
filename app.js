@@ -3,18 +3,18 @@ import * as DB from "./db.js";
 import * as S from "./srs.js";
 import * as X from "./data.js";
 import * as SS from "./sessao.js";
-import { criarQuiz, FS_OPCOES } from "./quiz.js";
+import { criarQuiz, FS_OPCOES, alternativaHTML, figuraHTML } from "./quiz.js";
 import { viewInicio, montarPlano } from "./inicio.js";
 import { viewPlano, ajustesHTML, bindAjustes } from "./planoui.js";
 import * as EU from "./estatui.js";
 import * as MO from "./modulos.js";
-import { viewModulos, cronogramaHTML, importarCronograma } from "./modulosui.js";
+import { viewModulos, cronogramaHTML, cronogramaTexto, importarCronograma } from "./modulosui.js";
 
-export const APP_VERSION = "1.2.9";
+export const APP_VERSION = "1.2.10";
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const fmt = s => esc(s).replace(/\*\*(.+?)\*\*/g, "<mark>$1</mark>").replace(/\n/g, "<br>");
-const plural = (n, a, b) => `${n} ${n === 1 ? a : b}`;
+const { plural, materiaDe } = SS;
 const dataBR = iso => { try { return new Date(iso).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" }); } catch (e) { return String(iso); } };
 const diaBR = n => new Date(n * 86400000 + new Date().getTimezoneOffset() * 60000).toLocaleDateString("pt-BR", { weekday: "short", day: "2-digit", month: "2-digit" });
 
@@ -27,6 +27,7 @@ const PREF = new Map();
 const G2N = new Map();    // matéria -> nº de atividades da geração 2 (sistema novo)
 const MODN = new Map();   // "matéria:módulo" -> nº de atividades da geração 2 (1.2.4)
 const EST = new Map();    // "matéria:módulo" -> registro da teoria (store estudos)
+const modDe = l => SS.moduloDe(MATS.get(l.materia), l); // atividade -> módulo
 let route = { v: "home" };
 let SESSION = null;
 let respostasDesdeBackup = 0;
@@ -50,15 +51,15 @@ async function loadAll() {
   const G2 = new Set(g2.map(l => l.uid)); const keys = G2.size ? keys0.filter(u => !G2.has(u)) : keys0;
   MATS.clear(); mats.sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR")).forEach(m => MATS.set(m.id, derive(m)));
   PR.clear(); prog.forEach(r => PR.set(r.uid, [r.s, r.p, r.due, r.ok, r.err]));
-  ACTIVE = new Map(); keys.forEach(u => { const m = u.slice(0, u.indexOf(":")); if (!ACTIVE.has(m)) ACTIVE.set(m, new Set()); ACTIVE.get(m).add(u); });
+  ACTIVE = new Map(); keys.forEach(u => { const m = materiaDe(u); if (!ACTIVE.has(m)) ACTIVE.set(m, new Set()); ACTIVE.get(m).add(u); });
   // 1.2.4: o que cada módulo tem e se a teoria já foi registrada; na primeira vez, confere os módulos anteriores à regra (nada é inventado nem apagado)
-  const modDe = l => { const M = MATS.get(l.materia), a = M && M._ass.get(l.assunto); return a ? a.modulo : null; };
   MODN.clear(); for (const l of g2) if (SS.apresentavel(l)) { const m = modDe(l); if (m != null) MODN.set(l.materia + ":" + m, (MODN.get(l.materia + ":" + m) || 0) + 1); }
   if (await MO.migrar(g2, modDe)) meta = await DB.getAll("meta");
-  g2 = null; await lerEstudos();
+  await lerEstudos();
   PREF.clear(); meta.forEach(x => PREF.set(x.k, x.v));
   respostasDesdeBackup = PREF.get("respostasDesdeBackup") || 0;
   CARDS.clear();
+  return g2; // só a abertura do app usa: o primeiro Início não precisa ler as mesmas atividades de novo
 }
 async function lerEstudos() { const L = await DB.getAll("estudos"); EST.clear(); L.forEach(r => EST.set(r.k, r)); }
 async function cardsOf(m) {
@@ -90,23 +91,22 @@ function makeSession(ctx) {
   const st = { Q: [], i: 0, hit: 0, done: false, missed: [], rest: [], streak: 0, best: 0, roundN: 0, retry: false, atmr: null };
   const sizeK = "pref:" + ctx.key + ":size", autoK = "pref:" + ctx.key + ":auto";
   let SIZE = PREF.has(sizeK) ? PREF.get(sizeK) : 15, AUTO = PREF.has(autoK) ? PREF.get(autoK) : true;
-  const setP = (k, v) => { PREF.set(k, v); DB.setMeta(k, v).catch(() => {}); };
   const drawOpts = () => {
     $("opts").innerHTML = `<span>Rodada:</span>` + [10, 15, 25, 0].map(n => `<button class="${SIZE === n ? "on" : ""}" data-n="${n}">${n || "Tudo"}</button>`).join("") + `<span style="margin-left:8px">Acertou:</span><button class="${AUTO ? "on" : ""}" id="oAuto">${AUTO ? "avança sozinho" : "espera o toque"}</button>`;
-    $("opts").querySelectorAll("[data-n]").forEach(b => b.onclick = () => { SIZE = +b.dataset.n; setP(sizeK, SIZE); drawOpts(); start(); });
-    $("oAuto").onclick = () => { AUTO = !AUTO; setP(autoK, AUTO); drawOpts(); };
+    $("opts").querySelectorAll("[data-n]").forEach(b => b.onclick = () => { SIZE = +b.dataset.n; setPref(sizeK, SIZE); drawOpts(); start(); });
+    $("oAuto").onclick = () => { AUTO = !AUTO; setPref(autoK, AUTO); drawOpts(); };
   };
   const start = () => { st.retry = false; st.roundN = 1; begin(ctx.list()); };
   const begin = L => { clearTimeout(st.atmr); const n = SIZE && L.length > SIZE ? SIZE : L.length; st.Q = L.slice(0, n); st.rest = L.slice(n); st.i = 0; st.hit = 0; st.missed = []; st.streak = 0; show(); };
   const parts = x => String(x).split(" | ");
   const clozeHTML = (d, fill, cls) => { const seg = d.s.split("___"); const f = fill ? parts(fill) : []; return seg.map((t, n) => esc(t).replace(/\n/g, "<br>") + (n < seg.length - 1 ? `<span class="blank ${cls || ""}">${f[n] !== undefined ? esc(f[n]) : "&nbsp;".repeat(12)}</span>` : "")).join(""); };
-  const optHTML = o => parts(o).map(esc).join('<span class="sep">/</span>');
+  const optHTML = o => alternativaHTML(o, esc);
   const artLabel = d => {
     const M = MATS.get(d.m); if (d.ar === undefined || !M._hasArt) return ""; const A = M._arts.get(d.ar); if (!A) return ""; const r = String(d.ref || "");
     const where = d.pr >= 900 ? `${A.rotulo} · ${d.pk === "Anotações" ? "Anotação da apostila" : d.pk === "Súmulas" ? (/súmula/i.test(r) ? r : "Súmula") : d.pk === "Jurisprudência" ? "Jurisprudência (anotação da apostila)" : "Quadro resumido da apostila"}` : r === "lei" ? A.rotulo : `${A.rotulo}, ${r}`;
     return `<div class="artbox"><b>${esc(where)}</b> <span>· ${esc(A.titulo || "")}</span>${A.contexto ? `<small>Sobre o artigo: ${esc(A.contexto)}</small>` : ""}</div>`;
   };
-  const pic = d => { const M = MATS.get(d.m); const src = d.img && M.imagens && M.imagens[d.img]; return src && /^data:image\//.test(src) ? `<figure class="pic"><img src="${esc(src)}" alt="Imagem da apostila"></figure>` : ""; };
+  const pic = d => figuraHTML(MATS.get(d.m), d.img, esc);
   const label = d => { const M = MATS.get(d.m); const a = M._ass.get(d.t); const mo = M._mods.get(a ? a.modulo : ""); const tp = M._tipos.get(d.k) || { nomeCompleto: d.k };
     $("tTema").textContent = (ctx.multi ? M.nome + " · " : "") + `Mód. ${mo ? mo.id : "?"} · ${a ? a.nome : ""}`;
     $("tKind").innerHTML = `<span class="dot" style="background:${esc(tp.cor || "var(--ink)")}"></span>${esc(tp.nomeCompleto || tp.nome)}`; };
@@ -141,7 +141,7 @@ function makeSession(ctx) {
     $("tTema").textContent = st.retry ? "Fim da repescagem" : "Fim da rodada"; $("tKind").textContent = ""; $("count").textContent = `${st.Q.length} de ${st.Q.length}`; $("meter").style.width = "100%"; $("bank").hidden = true;
     const btns = []; if (st.missed.length) btns.push(`<button id="eRetry">Refazer as ${st.missed.length} que errei</button>`);
     if (st.rest.length) btns.push(`<button class="main" id="eNext">Próxima rodada (faltam ${st.rest.length})</button>`);
-    $("body").innerHTML = `<div class="sum"><p class="big">${st.hit}/${st.Q.length}</p><p class="q">${st.hit} de ${st.Q.length} certas${st.best >= 3 ? ` · melhor sequência: ${st.best}` : ""}.</p>${rows ? `<p class="why" style="margin-top:14px">${st.retry ? "Ainda errou (já estão marcadas para amanhã):" : "Onde você errou (já agendado para amanhã):"}</p>${rows}` : `<p class="why" style="margin-top:14px">Nenhum erro nesta rodada.</p>`}${btns.length ? `<div class="endb">${btns.join("")}</div>` : ""}</div>`;
+    $("body").innerHTML = `<div class="sum"><p class="big">${st.hit}/${st.Q.length}</p><p class="q">${st.hit} de ${st.Q.length} certas${st.best >= 3 ? ` · melhor sequência: ${st.best}` : ""}.</p>${rows ? `<p class="why" style="margin-top:14px">${st.retry ? "Ainda errou:" : "Onde você errou:"}</p>${rows}` : `<p class="why" style="margin-top:14px">Nenhum erro nesta rodada.</p>`}${btns.length ? `<div class="endb">${btns.join("")}</div>` : ""}</div>`;
     if ($("eRetry")) $("eRetry").onclick = () => { const L = S.shuffle(st.missed.slice()); const keep = st.rest; st.retry = true; clearTimeout(st.atmr); st.Q = L; st.rest = keep; st.i = 0; st.hit = 0; st.missed = []; st.streak = 0; show(); };
     if ($("eNext")) $("eNext").onclick = () => { st.retry = false; st.roundN++; st.best = 0; begin(st.rest); $("count").scrollIntoView({ behavior: "smooth", block: "start" }); };
   };
@@ -221,7 +221,7 @@ async function viewMateria(m) {
 }
 
 /* ================= revisão de várias matérias ================= */
-async function viewMulti(ids, modo) {
+async function viewMulti(ids) {
   ids = ids.filter(m => MATS.has(m)); if (!ids.length) return go({ v: "home" });
   const vale = H.tela(), all = (await Promise.all(ids.map(cardsOf))).flat(); if (!vale()) return;
   setTop(ids.length === MATS.size ? "Revisão geral" : `Revisão de ${plural(ids.length, "matéria", "matérias")}`, true);
@@ -252,7 +252,7 @@ function bindBanners() {
   if ($("updGo")) $("updGo").onclick = aplicarUpdate;
   if ($("bkGo")) $("bkGo").onclick = () => go({ v: "manage", open: "backup" });
 }
-function viewHome() { SESSION = null; setTop("Estudos TJ-SP", false); return viewInicio(H); }
+function viewHome(lacs) { SESSION = null; setTop("Estudos TJ-SP", false); return viewInicio(H, lacs); }
 
 /* ================= estatísticas ================= */
 async function viewStats() {
@@ -321,7 +321,7 @@ async function viewManage(open) {
   $("btPersist").onclick = async () => { const r = navigator.storage && navigator.storage.persist ? await navigator.storage.persist().catch(() => false) : false; armazInfo(r); };
   $("btLac").onclick = () => pegarArquivos(true, fs => planLacunas(fs));
   $("btInc").onclick = () => pegarArquivos(true, fs => planInc(fs));
-  $("btCro").onclick = () => pegarArquivos(false, fs => { if (importarCronograma(H, fs[0], $("croOut"))) { const c = PREF.get(MO.CRONO); $("croSt").textContent = `Guardado: ${c.nome || "cronograma"} · ${plural(c.semanas.length, "semana", "semanas")}, ${plural(c.semanas.flat().length, "módulo", "módulos")}.`; } });
+  $("btCro").onclick = () => pegarArquivos(false, fs => { if (importarCronograma(H, fs[0], $("croOut"))) { $("croSt").textContent = cronogramaTexto(PREF.get(MO.CRONO)); } });
   if ($("btCroX")) $("btCroX").onclick = () => { setPref(MO.CRONO, null); go({ v: "manage", open: "crono" }); };
   $("btHist").onclick = () => pegarArquivos(true, fs => planHist(fs));
   $("btHistEx").onclick = e => ocupado(e.target, async () => { const m = $("selHist").value; const o = await X.exportarHistorico(m || null); const nome = `historico-${m || "todas"}-${stamp()}.json`; oferecer($("histExOut"), nome, o); }); // o histórico não leva os dados do sistema novo: não conta como backup
@@ -334,7 +334,7 @@ async function viewManage(open) {
   $("btUpd").onclick = async () => { $("updOut").innerHTML = "<p>Procurando…</p>"; try { const r = await navigator.serviceWorker.getRegistration(); if (r) await r.update(); setTimeout(updInfo, 1500); } catch (e) { $("updOut").innerHTML = `<p>Não consegui procurar agora (sem internet?).</p>`; } };
   $("btReset").onclick = e => ocupado(e.target, async () => { if ($("txReset").value.trim() !== "APAGAR") { $("resetOut").innerHTML = `<p class="er">Digite APAGAR para confirmar.</p>`; return; } await X.apagarConteudo(); await loadAll(); $("resetOut").innerHTML = `<p class="ok">Conteúdo apagado. Se foi engano, use Pontos de recuperação.</p>`; });
 }
-async function marcarBackup() { const v = new Date().toISOString(); respostasDesdeBackup = 0; PREF.set("ultimoBackup", v); await DB.run(["meta"], t => { t.put("meta", { k: "ultimoBackup", v }); t.put("meta", { k: "respostasDesdeBackup", v: 0 }); t.put("meta", { k: "ultimoBackupCompleto", v }); }).catch(() => {}); }
+async function marcarBackup() { const v = new Date().toISOString(); respostasDesdeBackup = 0; PREF.set("ultimoBackup", v); PREF.set("ultimoBackupCompleto", v); if ($("d_armaz") && $("d_armaz").open) armazInfo(); await DB.run(["meta"], t => { t.put("meta", { k: "ultimoBackup", v }); t.put("meta", { k: "respostasDesdeBackup", v: 0 }); t.put("meta", { k: "ultimoBackupCompleto", v }); }).catch(() => {}); }
 async function armazInfo(pedido) {
   const el = $("armazOut"); if (!el) return;
   const est = navigator.storage && navigator.storage.estimate ? await navigator.storage.estimate().catch(() => null) : null;
@@ -505,32 +505,33 @@ function setPref(k, v) { PREF.set(k, v); DB.setMeta(k, v).catch(() => {}); if (k
 let TELA = 0;
 const H = {
   $, esc, fmt, MATS, PREF, G2N, FS: FS_OPCOES, get ACTIVE() { return ACTIVE; },
-  go: r => go(r), banners: o => banners(o), bannerBackup: () => bannerBackup(), bindBanners: () => bindBanners(), setPref, aviso: h => aviso(h),
+  go, banners, bannerBackup, bindBanners, setPref, aviso,
   limite: () => { const d = SS.diaDeISO(PREF.get("pref:prova") || ""); return d == null || d < S.today() ? null : d - 1; }, // véspera da prova; data que já passou = sem data (ritmo normal, como a tela Plano diz)
   tela: () => { const n = ++TELA; return () => n === TELA; }, // 1.2.9: cada tela pede a vez ao começar; depois de esperar dados, só desenha se nada mais novo abriu
   MODN, EST, liberado: k => MO.liberado(EST.get(k), S.today()),
   /** Matérias com pelo menos um módulo liberado: só elas entram em planos, sessões e recomendações. */
-  matsLiberadas: () => { const ok = new Set(); for (const k of MODN.keys()) if (H.liberado(k)) ok.add(k.slice(0, k.indexOf(":"))); return [...MATS.values()].filter(M => ok.has(M.id)); },
+  matsLiberadas: () => { const ok = new Set(); for (const k of MODN.keys()) if (H.liberado(k)) ok.add(materiaDe(k)); return [...MATS.values()].filter(M => ok.has(M.id)); },
   nMateriasG2: () => H.matsLiberadas().length || 1,
   /** Registra (ou retira) a teoria e ajusta a sessão aberta. O plano do dia se refaz sozinho (a assinatura muda). */
   teoria: async (ks, v) => { await MO.registrar(ks, v); await H.teoriaMudou(ks); },
   desfazerTeoria: async (ks, ant) => { await MO.restaurar(ks, ant); await H.teoriaMudou(ks); },
-  teoriaMudou: async ks => { await lerEstudos(); await SS.ajustarSessao(l => { const M = MATS.get(l.materia), a = M && M._ass.get(l.assunto); return a ? a.modulo : null; }, H.liberado, ks); },
+  teoriaMudou: async ks => { await lerEstudos(); await SS.ajustarSessao(modDe, H.liberado, ks); },
   respostaGravada: () => { respostasDesdeBackup++; DB.setMeta("respostasDesdeBackup", respostasDesdeBackup).catch(() => {}); },
-  sair: () => go({ v: "home" }), sessaoEncerrada: () => {}, planoHoje: async () => { const p = await montarPlano(H); return p && p.hoje; },
+  sair: () => go({ v: "home" }), planoHoje: async () => { const p = await montarPlano(H); return p && p.hoje; },
   iniciarSessao: cfg => { const g = SS.registrarInicio(PREF.get(SS.CHAVE_DIA), cfg, S.today()); if (g) setPref(SS.CHAVE_DIA, g); H.tela(); return QZ.iniciar(cfg); }, retomarSessao: snap => { H.tela(); return QZ.retomarSessao(snap); }
 };
 const QZ = criarQuiz(H);
 
 /* ================= navegação ================= */
 function setTop(t, back) { $("ttl").textContent = t; $("back").hidden = !back; document.title = t === "Estudos TJ-SP" ? t : t + " · Estudos TJ"; }
-async function go(r) {
+/** lacs: atividades recém-lidas (só na abertura do app). */
+async function go(r, lacs) {
   if (SESSION) SESSION.cancelAuto();
   if (QZ.ativa) QZ.fechar();
   route = r; const vale = H.tela(); window.scrollTo(0, 0);
   document.querySelectorAll(".tabs button").forEach(b => b.classList.toggle("on", b.dataset.v === (r.v === "mat" || r.v === "multi" ? "home" : r.v)));
   try {
-    if (r.v === "home") await viewHome(); else if (r.v === "plano") { SESSION = null; setTop("Plano", false); await viewPlano(H, r.abrir); try { await EU.planoCobertura(H, vale); } catch (e) {} } else if (r.v === "mat") await viewMateria(r.m); else if (r.v === "multi") await viewMulti(r.ids, r.modo);
+    if (r.v === "home") await viewHome(lacs); else if (r.v === "plano") { SESSION = null; setTop("Plano", false); await viewPlano(H, r.abrir); try { await EU.planoCobertura(H, vale); } catch (e) {} } else if (r.v === "mat") await viewMateria(r.m); else if (r.v === "multi") await viewMulti(r.ids);
     else if (r.v === "modulos") { SESSION = null; setTop("Módulos", false); await viewModulos(H, r); }
     else if (r.v === "stats") await viewStats(); else if (r.v === "manage") await viewManage(r.open);
   } catch (e) { if (route !== r || QZ.ativa) return console.error(e); $("view").innerHTML = `<div class="banner err"><b>Erro ao abrir esta tela.</b>${esc(e && e.message || e)}</div>`; console.error(e); }
@@ -565,10 +566,10 @@ async function boot() {
   $("back").onclick = () => go({ v: "home" });
   document.querySelectorAll(".tabs button").forEach(b => b.onclick = () => go({ v: b.dataset.v }));
   addEventListener("online", netInfo); addEventListener("offline", netInfo); netInfo();
-  try { await loadAll(); aplicarAparencia(); } catch (e) {
+  let g2; try { g2 = await loadAll(); aplicarAparencia(); } catch (e) {
     $("view").innerHTML = `<div class="banner err"><b>Não consegui abrir o armazenamento local.</b>${esc(e.message || e)}<br>Se estiver em navegação privada, saia dela. Feche outras abas deste app e abra de novo.</div>`; swSetup(); return;
   }
-  go({ v: "home" });
+  go({ v: "home" }, g2);
   swSetup();
   if (MATS.size) pedirPersist();
 }
