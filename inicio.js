@@ -41,11 +41,11 @@ export function porQueHoje(it) {
 }
 /** Cartão de uma matéria na sugestão (ou no cronograma): nome, tempo, módulos, motivos; detalhes expansíveis. */
 export function cartaoMateria(it, H, o = {}) {
-  const { esc } = H, Mt = H.MATS.get(it.id), nomes = new Map((Mt.modulos || []).map(x => [x.id, x.nome]));
+  const { esc } = H, Mt = H.MATS.get(it.id);
   const mots = [...(it.nunca ? ["primeira"] : it.retomar ? ["retomar"] : [])]; it.modulos.forEach(m => m.motivos.forEach(k => { if (!mots.includes(k)) mots.push(k); }));
   const ord = ["primeira", "retomar", "recente", "reforco", "revisar", "novo", "alta"], top = ord.filter(k => mots.includes(k)), porque = porQueHoje(it);
-  const inc = id => Mt._mods.get(id) && Mt._mods.get(id).incidencia, mods = it.modulos.map(m => `<p class="smod"><b>${esc(m.id)}</b> ${esc(nomes.get(m.id) || "")}${it.comece === m.id ? ` <small class="aqui">Comece por aqui</small>` : ""}</p>`).join("");
-  const det = it.modulos.map(m => `<div class="sdet"><p><b>Módulo ${esc(m.id)} · ${esc(nomes.get(m.id) || "")}</b> ${incMeter(m.inc, esc)}${it.comece === m.id ? ` <small class="aqui">Comece por aqui</small>` : ""}</p>${parteDeTemaAlto(inc(m.id)) ? `<p>${PARTE}</p>` : ""}<p class="hint">${quando(m)}Cerca de ${plural(m.n, "questão", "questões")}${m.novas ? `, ${m.novas === 1 ? "1 nova" : m.novas + " novas"}` : ""}</p>${m.motivos.map(k => `<p class="hint">• ${esc(SS.MOTIVOS[k])}: ${esc(EXPLICA[k])}</p>`).join("")}${m.inc ? `<details class="ming"><summary>Incidência na VUNESP</summary>${incHTML(Mt._mods.get(m.id) && Mt._mods.get(m.id).incidencia, esc, it.id)}</details>` : ""}</div>`).join("");
+  const inc = SS.opcoesDe(Mt).incDe, mods = it.modulos.map(m => `<p class="smod"><b>${esc(m.id)}</b> ${esc(SS.nomeModulo(Mt, m.id))}${it.comece === m.id ? ` <small class="aqui">Comece por aqui</small>` : ""}</p>`).join("");
+  const det = it.modulos.map(m => `<div class="sdet"><p><b>Módulo ${esc(m.id)} · ${esc(SS.nomeModulo(Mt, m.id))}</b> ${incMeter(m.inc, esc)}${it.comece === m.id ? ` <small class="aqui">Comece por aqui</small>` : ""}</p>${parteDeTemaAlto(inc(m.id)) ? `<p>${PARTE}</p>` : ""}<p class="hint">${quando(m)}Cerca de ${plural(m.n, "questão", "questões")}${m.novas ? `, ${m.novas === 1 ? "1 nova" : m.novas + " novas"}` : ""}</p>${m.motivos.map(k => `<p class="hint">• ${esc(SS.MOTIVOS[k])}: ${esc(EXPLICA[k])}</p>`).join("")}${m.inc ? `<details class="ming"><summary>Incidência na VUNESP</summary>${incHTML(inc(m.id), esc, it.id)}</details>` : ""}</div>`).join("");
   return `<article class="sug" data-m="${esc(it.id)}"><header><b>${esc(it.nome)}</b><em>${it.parcial ? "mais " : ""}${it.minutos} min</em></header>${it.parcial ? `<p class="hint">Você já fez ${Math.max(1, Math.round(it.feitoMin))} min hoje; este é o restante do bloco.</p>` : ""}${porque ? `<p class="spq"><b>Por que ${o.futuro ? "neste dia" : "hoje"}:</b> ${esc(porque)}</p>` : ""}${mods}<p class="schips">${chips(top, esc, 3)}</p>
     <details class="sdt"><summary>Detalhes · cerca de ${plural(it.nPrev || it.nItens, "questão", "questões")}</summary>${it.nunca ? `<p class="hint">• ${esc(EXPLICA.primeira)}</p>` : it.retomar ? `<p class="hint">• ${it.diasParada != null ? `Faz ${it.diasParada} dias que você não pratica esta matéria.` : esc(EXPLICA.retomar)}</p>` : ""}${det}</details>${o.semBotoes ? "" : `<div class="hrow"><button class="sec" data-go="${esc(it.id)}">Estudar esta</button><button class="sec" data-pers="${esc(it.id)}">Escolher módulos</button></div>`}</article>`;
 }
@@ -159,23 +159,24 @@ export async function viewInicio(H, lacs) {
 /** Módulos de uma matéria com recomendações individuais (somente leitura; o mesmo plano da sessão). `sel`: módulos marcados (padrão: todos). */
 function listaModulos(H, cen, m, minDe, sel) {
   const { esc } = H, Mt = H.MATS.get(m), c = cen.get(m), { ctx, plano } = SS.planejarMateria(c, minDe(m)), est = SS.estadoModulos(ctx, plano);
-  const nomes = new Map((Mt.modulos || []).map(x => [x.id, x.nome])), ids = [...est.keys()].sort((a, b) => (est.get(b).plano ? 1 : 0) - (est.get(a).plano ? 1 : 0) || (a < b ? -1 : 1));
+  const ids = [...est.keys()].sort((a, b) => (est.get(b).plano ? 1 : 0) - (est.get(a).plano ? 1 : 0) || (a < b ? -1 : 1));
   if (!ids.length) return "<p class='hint'>Sem módulos.</p>";
   const nRec = ids.filter(i => est.get(i).plano).length;
   return `<div class="mtools"><button type="button" class="sec" data-sel="rec"${nRec ? "" : " hidden"}>Só os recomendados</button><button type="button" class="sec" data-sel="todos">Todos</button></div>` + ids.map(id => {
     const e = est.get(id), rec = !!e.plano, ind = e.indic.filter(k => k !== "hoje");
-    return `<div class="mrow${rec ? " rec" : ""}" data-rec="${rec ? 1 : 0}"><label class="pkc"><input type="checkbox" class="pkmod" value="${esc(id)}" ${!sel || sel.has(id) ? "checked" : ""}> <span class="mtx"><b>${rec ? "★ " : ""}Módulo ${esc(id)} · ${esc(nomes.get(id) || "")}</b>${rec ? `<small class="mrec">${esc(SS.MOTIVOS.hoje)}${e.plano.comece ? ` · <span class="aqui">Comece por aqui</span>` : ""}</small>` : ""}${parteDeTemaAlto(Mt._mods.get(id) && Mt._mods.get(id).incidencia) ? PARTE : ""}<span class="mchs">${chips(ind, esc, rec ? 2 : 3)}</span>${datasMod(e) ? `<small class="mdt">${esc(datasMod(e))}</small>` : ""}</span>${incMeter(e.inc, esc)}</label>
-      <details class="ming"><summary>Por quê?</summary>${e.indic.map(k => `<p class="hint">• ${esc(SS.MOTIVOS[k])}: ${esc(EXPLICA[k])}</p>`).join("") || `<p class="hint">Nada em destaque neste módulo.</p>`}<details class="ming"><summary>Incidência na VUNESP</summary>${incHTML(Mt._mods.get(id) && Mt._mods.get(id).incidencia, esc, m)}</details></details></div>`;
+    return `<div class="mrow${rec ? " rec" : ""}" data-rec="${rec ? 1 : 0}"><label class="pkc"><input type="checkbox" class="pkmod" value="${esc(id)}" ${!sel || sel.has(id) ? "checked" : ""}> <span class="mtx"><b>${rec ? "★ " : ""}Módulo ${esc(id)} · ${esc(SS.nomeModulo(Mt, id))}</b>${rec ? `<small class="mrec">${esc(SS.MOTIVOS.hoje)}${e.plano.comece ? ` · <span class="aqui">Comece por aqui</span>` : ""}</small>` : ""}${parteDeTemaAlto(c.o.incDe(id)) ? PARTE : ""}<span class="mchs">${chips(ind, esc, rec ? 2 : 3)}</span>${datasMod(e) ? `<small class="mdt">${esc(datasMod(e))}</small>` : ""}</span>${incMeter(e.inc, esc)}</label>
+      <details class="ming"><summary>Por quê?</summary>${e.indic.map(k => `<p class="hint">• ${esc(SS.MOTIVOS[k])}: ${esc(EXPLICA[k])}</p>`).join("") || `<p class="hint">Nada em destaque neste módulo.</p>`}<details class="ming"><summary>Incidência na VUNESP</summary>${incHTML(c.o.incDe(id), esc, m)}</details></details></div>`;
   }).join("");
 }
 function bindModulos(div) {
   div.querySelectorAll("[data-sel]").forEach(b => b.onclick = () => div.querySelectorAll(".mrow").forEach(r => { r.querySelector(".pkmod").checked = b.dataset.sel === "todos" || r.dataset.rec === "1"; }));
 }
 
-/** Treino livre e sequência completa também só usam módulos já estudados. */
-const atividadesLivres = async (H, { materia: m, modulos }) => {
+/** Treino livre e sequência completa também só usam módulos já estudados. cen: o que o Início já leu. */
+const atividadesLivres = async (H, cen, { materia: m, modulos }) => {
   const Mt = H.MATS.get(m), set = modulos && new Set(modulos), modDe = l => SS.moduloDe(Mt, l);
-  return (await DB.getAll("lacunas", "materia", m)).filter(l => SS.apresentavel(l) && (!Mt._ass.has(l.assunto) || H.liberado(m + ":" + modDe(l))) && (!set || set.has(modDe(l))));
+  const L = cen && cen.has(m) ? cen.get(m).base.lacs : (await DB.getAll("lacunas", "materia", m)).filter(SS.apresentavel);
+  return L.filter(l => (!Mt._ass.has(l.assunto) || H.liberado(m + ":" + modDe(l))) && (!set || set.has(modDe(l))));
 };
 /** Painel "Escolher matérias": modo, matérias, minutos ou questões, módulos. Seleção sempre manual. */
 function painel(H, { ordem, minDe, cen, concl, adicional }, pre) {
@@ -219,12 +220,12 @@ function painel(H, { ordem, minDe, cen, concl, adicional }, pre) {
     // não mudam o tempo padrão da matéria: estudo adicional de uma já concluída (o bloco de hoje continua concluído) e o tempo que só veio da sugestão, e uma sessão avulsa de menos de 5 min (abaixo do mínimo do padrão)
     if (modo === "tempo") sel.forEach(x => { if (!concl.has(x.materia) && x.v !== x.sug && SS.minutosOk(x.v) === x.v) H.setPref("pref:min:" + x.materia, x.v); });
     if (modo === "livre") {
-      const todas = []; for (const x of sel) todas.push(...await atividadesLivres(H, x));
+      const todas = []; for (const x of sel) todas.push(...await atividadesLivres(H, cen, x));
       if (!todas.length) return erro("Não há atividades nesta seleção.");
       return H.iniciarSessao({ modo: "livre", blocos: [{ materia: "*", fila: SS.listaLivre(todas, Date.now()) }] });
     }
     if (modo === "sequencial" && seqTodas) {
-      const todas = []; for (const x of sel) todas.push(...SS.listaOrdenada(await atividadesLivres(H, x), H.MATS.get(x.materia)));
+      const todas = []; for (const x of sel) todas.push(...SS.listaOrdenada(await atividadesLivres(H, cen, x), H.MATS.get(x.materia)));
       if (!todas.length) return erro("Não há atividades nesta seleção.");
       return H.iniciarSessao({ modo: "livre", ordenado: true, blocos: [{ materia: "*", fila: todas }] });
     }

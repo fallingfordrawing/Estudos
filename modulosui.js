@@ -8,7 +8,7 @@ import { chips, incMeter, incHTML, ha } from "./inicio.js";
 const { isoDeDia: iso, diaDeISO: deISO, plural: pl, materiaDe, minutosDe } = SS, { moduloDaChave } = MO;
 const UI = { filtro: null, abertos: new Set(), multi: false, sel: new Set() }; // só em memória: a tela volta como estava
 const FILTROS = [["aguarda", "Aguardando"], ["estudado", "Estudados"], ["revisar", "Para revisar"]];
-const nomeDe = (H, k) => { const Mt = H.MATS.get(materiaDe(k)), x = Mt && Mt._mods.get(moduloDaChave(k)); return x ? x.nome : ""; };
+const nomeDe = (H, k) => SS.nomeModulo(H.MATS.get(materiaDe(k)), moduloDaChave(k));
 const matDe = (H, k) => (H.MATS.get(materiaDe(k)) || {}).nome || "";
 
 /** Todos os módulos do app (sistema novo), na ordem da apostila: [{id, nome, ks}] */
@@ -16,7 +16,7 @@ const porMateria = H => [...H.MATS.values()].map(M => ({ id: M.id, nome: M.nome,
 /** Próximos da teoria: a primeira semana do cronograma com algo por estudar ou, sem cronograma, o próximo módulo de cada matéria. */
 export function proximosTeoria(H) {
   const s = MO.pendentes(H.PREF.get(MO.CRONO), H.liberado).map(x => ({ semana: x.semana, ks: x.ks.filter(k => H.MODN.has(k)) })).find(x => x.ks.length);
-  if (s) return { semana: s.semana, ks: s.ks };
+  if (s) return s;
   return { semana: null, ks: porMateria(H).map(m => { const i = m.ks.map(H.liberado).lastIndexOf(true); return m.ks.slice(i + 1).find(k => !H.liberado(k)) || m.ks.find(k => !H.liberado(k)); }).filter(Boolean) };
 }
 const botoes = k => `<div class="hrow"><button type="button" class="sec" data-hoje="${k}">Estudei hoje</button><button type="button" class="sec" data-abrir="${k}" aria-expanded="false">Outra data</button></div><div class="tdata" data-painel="${k}" hidden></div>`;

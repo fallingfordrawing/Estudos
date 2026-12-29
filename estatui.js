@@ -9,9 +9,9 @@ import * as MO from "./modulos.js";
 const FAIXA = { firme: "Firme", estavel: "Estável", consolidando: "Em consolidação", reforcar: "Para reforçar" };
 const IND = { inicial: "dificuldade inicial", esquecimento: "possível esquecimento", confusao: "possível confusão recorrente" };
 
-/** `respostas`: quais ler. As Estatísticas usam todas; o Plano, só as recentes. */
-export async function carregar(H, respostas = () => DB.getAll("respostas")) {
-  const [rows, lacs, memL, sinal, marc] = await Promise.all([respostas(), DB.getAll("lacunas", "geracao", 2), DB.getAll("memoria"), DB.getAll("sinalizacoes"), DB.getAllKeys("marcadas")]);
+/** `respostas`: quais ler. As Estatísticas usam todas; o Plano, só as recentes. `lido`: {lacs, mem} que a tela já leu. */
+export async function carregar(H, respostas = () => DB.getAll("respostas"), lido = {}) {
+  const [rows, lacs, memL, sinal, marc] = await Promise.all([respostas(), lido.lacs || DB.getAll("lacunas", "geracao", 2), lido.mem || DB.getAll("memoria"), DB.getAll("sinalizacoes"), DB.getAllKeys("marcadas")]);
   const lac = new Map(), nuc = [], relK = new Map(), esp = new Set();
   for (const l of lacs) {
     const Mt = H.MATS.get(l.materia), a = Mt && Mt._ass.get(l.assunto);
@@ -20,14 +20,15 @@ export async function carregar(H, respostas = () => DB.getAll("respostas")) {
     if (!a || H.liberado(l.materia + ":" + a.modulo)) nuc.push({ k, materia: l.materia, mod: a ? a.modulo : "" }); else esp.add(l.materia + ":" + a.modulo); // 1.2.4: módulo que espera a teoria não é pendência nem dificuldade
   }
   nuc.forEach(n => { n.rel = relK.get(n.k); });
-  return { lacs, rows, lac, nuc, mem: new Map(memL.map(r => [r.k, r])), sinal, marc, esp };
+  return { rows, lac, nuc, mem: new Map(memL.map(r => [r.k, r])), sinal, marc, esp };
 }
-const { plural, materiaDe } = SS, pct = (a, b) => b ? Math.round(a / b * 100) + "%" : "–";
+/** Respostas sem as dos módulos que ainda esperam a teoria (1.2.4). As de atividades que saíram do app ficam: ainda contam para o conhecimento. */
+const respLiberadas = D => D.rows.filter(r => { const l = D.lac.get(r.u); return !l || !D.esp.has(materiaDe(r.u) + ":" + l.mod); });
+const { plural, materiaDe, nomeModulo } = SS, pct = (a, b) => b ? Math.round(a / b * 100) + "%" : "–";
 const barra = (v, t) => `<i style="width:${t ? Math.max(v ? 2 : 0, Math.round(v / t * 100)) : 0}%"></i>`;
 /** Barra única com as 4 faixas da memória (um só tom, do mais firme ao mais frágil) sobre o total de apresentados. */
 const faixas = f => `<span class="fx" role="img" aria-label="${Object.entries(FAIXA).map(([k, n]) => `${n}: ${f[k]}`).join(", ")}">${Object.keys(FAIXA).map(k => f[k] ? `<i class="fx-${k}" style="flex:${f[k]}"></i>` : "").join("")}</span>`;
 const legenda = f => `<ul class="fxl">${Object.entries(FAIXA).map(([k, n]) => `<li><i class="fx-${k}"></i>${n} <b>${f[k]}</b></li>`).join("")}</ul>`;
-const nomeMod = (Mt, id) => { const x = Mt && Mt._mods.get(id); return x ? x.nome : ""; };
 
 function cartaoEvolucao(D, hoje) {
   const j = E.janela(hoje), sem = E.resumo(D.rows, j), acu = E.resumo(D.rows), ev = E.evolucao(D.rows, hoje), rec = E.recuperados(D.rows, j).length, dom = [...D.mem.values()].filter(e => M.dominada(e)).length;
@@ -46,16 +47,16 @@ function cartaoEvolucao(D, hoje) {
 /** {v, sab, mods, pers, feitos}: escolhida na primeira abertura do fim de semana e mantida até domingo. Vai no backup. Só guarda a lista e as marcas de releitura: nada de memória ou agenda. */
 export const REVISAO = "pref:revisaoSemanal";
 const daSemana = (g, sab) => g && g.v === 1 && g.sab === sab && [g.mods, g.pers, g.feitos].every(Array.isArray) ? g : null;
-async function escolherRevisao(H, sab, hoje) {
-  const D = await carregar(H), rows = D.esp.size ? D.rows.filter(r => { const l = D.lac.get(r.u); return !l || !D.esp.has(materiaDe(r.u) + ":" + l.mod); }) : D.rows, ids = new Map();
-  for (const l of D.lacs) { const x = D.lac.get(l.uid), k = l.materia + ":" + x.mod + "|" + x.ass; if (!ids.has(k)) ids.set(k, new Set()); ids.get(k).add(l.assunto); }
-  const mods = E.prioritarios(rows, D.lac, hoje).map(x => ({ id: x.id, resp: x.resp, dias: x.dias, umDia: x.umDia, indicios: x.indicios, assuntos: x.assuntos.map(a => ({ ass: a.ass, ids: [...ids.get(x.id + "|" + a.ass) || []], paginas: a.paginas })) }));
+async function escolherRevisao(H, cen, sab, hoje) {
+  const B = cen && [...cen.values()].map(c => c.base), D = await carregar(H, undefined, B ? { lacs: B.flatMap(b => b.lacs), mem: B.flatMap(b => [...b.mem.values()]) } : {}); // atividades e memória já vêm do Início
+  const idsDe = (id, nome) => ((H.MATS.get(materiaDe(id)) || {}).assuntos || []).filter(t => t.modulo === MO.moduloDaChave(id) && (t.nome || t.id) === nome).map(t => t.id);
+  const mods = E.prioritarios(respLiberadas(D), D.lac, hoje).map(x => ({ id: x.id, resp: x.resp, dias: x.dias, umDia: x.umDia, indicios: x.indicios, assuntos: x.assuntos.map(a => ({ ass: a.ass, ids: idsDe(x.id, a.ass), paginas: a.paginas })) }));
   const pers = E.persistentes(D.nuc, D.mem, D.rows, hoje).map(x => ({ k: x.k, u: x.u, materia: x.materia, mod: x.mod, dias: x.dias, ref: (D.lac.get(x.u) || {}).ref || null }));
   return { v: 1, sab, mods, pers, feitos: [] };
 }
 const paginas = L => L.map(p => p.replace(/^p\. /, "")).sort((a, b) => parseInt(a) - parseInt(b)).join(", ");
 /** Questões só dos assuntos indicados: o mesmo planejador da sessão; se ele não tiver nada para agora (revisões ainda no intervalo), treino livre do que já foi visto, que não muda memória nem agenda. */
-function questoesDe(H, c, x) {
+function questoesDe(c, x) {
   const as = new Set(x.assuntos.flatMap(a => a.ids)); if (!c || !as.size) return null;
   const n = SS.planejar(c.base, Object.assign({}, c.o, { assuntos: as, minutos: SS.PADRAO_MIN, minutosBloco: SS.PADRAO_MIN })).plano.itens.length;
   if (n) return { n, cfg: { modo: "tempo", blocos: [{ materia: materiaDe(x.id), minutos: SS.PADRAO_MIN, modulos: [MO.moduloDaChave(x.id)], assuntos: [...as] }] } };
@@ -66,12 +67,12 @@ function questoesDe(H, c, x) {
 export async function revisaoSemanal(H, cen, rows, adicional) {
   const { esc, fmt, PREF } = H, hoje = today(), sab = E.sabadoDe(hoje); if (sab == null) return null;
   let g = daSemana(PREF.get(REVISAO), sab);
-  if (!g) { const x = await escolherRevisao(H, sab, hoje); g = daSemana(PREF.get(REVISAO), sab) || x; if (g === x && (x.mods.length || x.pers.length)) H.setPref(REVISAO, x); } // lista vazia não é guardada: ela aparece assim que houver indícios suficientes
+  if (!g) { const x = await escolherRevisao(H, cen, sab, hoje); g = daSemana(PREF.get(REVISAO), sab) || x; if (g === x && (x.mods.length || x.pers.length)) H.setPref(REVISAO, x); } // lista vazia não é guardada: ela aparece assim que houver indícios suficientes
   const mods = g.mods.filter(x => H.MATS.has(materiaDe(x.id)) && H.liberado(x.id)), [txt, mem] = await Promise.all([DB.getMany("lacunas", g.pers.map(x => x.u)), DB.getMany("memoria", g.pers.map(x => x.k))]), dr = E.diasRecentes(rows, hoje);
   const pers = g.pers.map((x, i) => ({ x, l: txt[i], e: mem[i] })).filter(({ x, l }) => l && H.MATS.has(x.materia) && (!x.mod || H.liberado(x.materia + ":" + x.mod)));
-  const titulo = (m, mod) => { const Mt = H.MATS.get(m); return `${esc(Mt.nome)} · ${esc(mod)} ${esc(nomeMod(Mt, mod))}`; };
+  const titulo = (m, mod) => { const Mt = H.MATS.get(m); return `${esc(Mt.nome)} · ${esc(mod)} ${esc(nomeModulo(Mt, mod))}`; };
   if (!mods.length && !pers.length) return { html: `<div class="box" id="rsem"><h2>Revisão Semanal</h2><p class="hint">Ainda não há indícios suficientes para recomendar uma releitura. Siga o plano de hoje normalmente.</p></div>`, ligar() {} };
-  const chaves = [], marca = k => { chaves.push(k); return `<input type="checkbox" data-rs="${esc(k)}" ${g.feitos.includes(k) ? "checked" : ""}`; }, qs = mods.map(x => questoesDe(H, cen && cen.get(materiaDe(x.id)), x));
+  const chaves = [], marca = k => { chaves.push(k); return `<input type="checkbox" data-rs="${esc(k)}" ${g.feitos.includes(k) ? "checked" : ""}`; }, qs = mods.map(x => questoesDe(cen && cen.get(materiaDe(x.id)), x));
   const blocos = mods.map((x, i) => { const q = qs[i], tipos = x.indicios.map(t => IND[t]); // sem indício de erro: a dificuldade veio de dúvidas, chutes ou erros isolados
     return `<section class="rsm"><h3>${titulo(materiaDe(x.id), MO.moduloDaChave(x.id))}</h3><p class="rst">${esc((tipos.join(", ") || "respostas ainda inseguras").replace(/^./, c => c.toUpperCase()))}</p>
     ${x.assuntos.map(a => `<label class="pkc">${marca("a:" + x.id + "|" + a.ass)}><span>${esc(a.ass)}<small>${a.paginas.length ? `Apostila, p. ${esc(paginas(a.paginas))}` : "Página não informada: procure o assunto no módulo"}</small></span></label>`).join("")}
@@ -94,11 +95,11 @@ export async function revisaoSemanal(H, cen, rows, adicional) {
   };
 }
 function cartaoMemoria(H, D, hoje) {
-  const { esc } = H, por = E.porMateria(D.nuc, D.mem, D.rows.filter(r => { const l = D.lac.get(r.u); return l && !D.esp.has(materiaDe(r.u) + ":" + l.mod); }), D.lac, hoje); if (!por.size) return `<div class="box"><h2>Cobertura e memória estimada</h2><p>${D.esp.size ? "Nenhum módulo liberado ainda. Registre a teoria estudada na aba Módulos." : "O sistema novo ainda não tem atividades neste aparelho."}</p></div>`;
+  const { esc } = H, por = E.porMateria(D.nuc, D.mem, respLiberadas(D), D.lac, hoje); if (!por.size) return `<div class="box"><h2>Cobertura e memória estimada</h2><p>${D.esp.size ? "Nenhum módulo liberado ainda. Registre a teoria estudada na aba Módulos." : "O sistema novo ainda não tem atividades neste aparelho."}</p></div>`;
   const T = { total: 0, vistos: 0, firme: 0, estavel: 0, consolidando: 0, reforcar: 0 }; for (const p of por.values()) { T.total += p.total; T.vistos += p.vistos; for (const k in FAIXA) T[k] += p.faixas[k]; }
   const cont = p => p.resp ? `${p.normais} ${p.normais === 1 ? "acerto" : "acertos"} em ${plural(p.resp, "resposta", "respostas")}` : "ainda sem respostas";
   const lin = [...por].map(([m, p]) => { const Mt = H.MATS.get(m), ord = new Map(((Mt && Mt.modulos) || []).map((x, i) => [x.id, i]));
-    return `<details class="pmat"><summary><span><b>${esc(Mt ? Mt.nome : m)}</b><em>${p.vistos} de ${p.total}</em></span>${p.vistos >= 5 ? faixas(p.faixas) : ""}<small>${cont(p)}</small></summary>${[...p.mods].sort((a, b) => (ord.get(a[0]) ?? 99) - (ord.get(b[0]) ?? 99)).map(([id, y]) => `<div class="pmod"><p><b>${esc(id)}</b> ${esc(nomeMod(Mt, id))}<em>${y.vistos} de ${y.total}</em></p>${y.vistos >= 5 ? faixas(y.faixas) : ""}<small>${cont(y)}${y.resp ? `${y.duvidas ? ` · ${plural(y.duvidas, "dúvida", "dúvidas")}` : ""}${y.chutes ? ` · ${plural(y.chutes, "chute", "chutes")}` : ""}${y.erros ? ` · ${plural(y.erros, "erro", "erros")}` : ""}` : ""}</small></div>`).join("")}</details>`; }).join("");
+    return `<details class="pmat"><summary><span><b>${esc(Mt ? Mt.nome : m)}</b><em>${p.vistos} de ${p.total}</em></span>${p.vistos >= 5 ? faixas(p.faixas) : ""}<small>${cont(p)}</small></summary>${[...p.mods].sort((a, b) => (ord.get(a[0]) ?? 99) - (ord.get(b[0]) ?? 99)).map(([id, y]) => `<div class="pmod"><p><b>${esc(id)}</b> ${esc(nomeModulo(Mt, id))}<em>${y.vistos} de ${y.total}</em></p>${y.vistos >= 5 ? faixas(y.faixas) : ""}<small>${cont(y)}${y.resp ? `${y.duvidas ? ` · ${plural(y.duvidas, "dúvida", "dúvidas")}` : ""}${y.chutes ? ` · ${plural(y.chutes, "chute", "chutes")}` : ""}${y.erros ? ` · ${plural(y.erros, "erro", "erros")}` : ""}` : ""}</small></div>`).join("")}</details>`; }).join("");
   return `<div class="box"><h2>Cobertura e memória estimada</h2><p><b>${T.vistos}</b> de ${T.total} conhecimentos já apresentados. Destes, quanto você provavelmente lembra hoje:</p>${T.vistos ? faixas(T) + legenda(T) : ""}<p class="hint">É uma estimativa, não uma certeza nem uma previsão de nota. Conta núcleos únicos: versões do mesmo conhecimento contam uma vez.${D.esp.size ? ` Só entram os módulos que você já estudou; ${plural(D.esp.size, "outro aguarda", "outros aguardam")} a teoria.` : ""}</p><h3>Por matéria e módulo</h3><p class="hint">Quantos conhecimentos já foram apresentados; a barra mostra quanto você lembra deles (a partir de 5).</p>${lin}</div>`;
 }
 function cartaoRevisoes(D, hoje) {
@@ -112,7 +113,7 @@ export function viewEstat(H, D) {
   return cartaoEvolucao(D, hoje) + cartaoMemoria(H, D, hoje) + cartaoRevisoes(D, hoje)
     + `<div class="box"><h2>Relatório para o Claude</h2><p class="hint">Gerado só neste aparelho, sem enunciados. Você decide se envia.</p><div class="hrow"><button id="btRelat">Gerar relatório</button></div></div>`;
 }
-export function ligar(H, D) {
+export function ligar(D) {
   const bt = document.getElementById("btRelat");
   if (bt) bt.onclick = () => {
     const rel = E.relatorio(D.rows, D.lac, D.sinal, D.marc, today()), blob = new Blob([JSON.stringify(rel)], { type: "application/json" }), a = document.createElement("a");
@@ -120,8 +121,8 @@ export function ligar(H, D) {
   };
 }
 /** Plano: o que já foi apresentado, por matéria, sem cobrança. A estimativa até a prova fica na projeção (1.2.3): a anterior somava o tempo de cada matéria em separado e prometia mais do que cabia. */
-export async function planoCobertura(H, vale) {
-  const D = await carregar(H, SS.lerRecentes), hoje = today(), cob = E.cobertura(D.nuc, D.mem, hoje), mats = Object.keys(cob), pend = E.semRevisao(D.rows, mats, E.janela(hoje));
+export async function planoCobertura(H, vale, lacs) {
+  const D = await carregar(H, SS.lerRecentes, { lacs }), hoje = today(), cob = E.cobertura(D.nuc, D.mem, hoje), mats = Object.keys(cob), pend = E.semRevisao(D.rows, mats, E.janela(hoje));
   const lin = [], rel = new Map(D.nuc.map(n => [n.k, n]));
   for (const m of mats) {
     const Mt = H.MATS.get(m), falta = [...rel.values()].filter(n => n.materia === m && n.rel !== "baixa" && !D.mem.get(n.k)).length;

@@ -123,8 +123,8 @@ export function criarQuiz(H) {
   }
   function botao() {
     const a = A(), b = $("qOk"); if (!a) return;
-    if (a.fase === "q") { b.textContent = "Confirmar resposta"; b.disabled = !a.sel; b.className = "qprim"; b.onclick = aoConfirmar; }
-    else { b.textContent = "Continuar"; b.disabled = false; b.className = "qprim"; b.onclick = aoContinuar; }
+    if (a.fase === "q") { b.textContent = "Confirmar resposta"; b.disabled = !a.sel; b.onclick = aoConfirmar; }
+    else { b.textContent = "Continuar"; b.disabled = false; b.onclick = aoContinuar; }
   }
   function refsHTML() {
     const a = A(), Mt = MATS.get(a.mat), as = Mt._ass.get(L.assunto), mo = as ? Mt._mods.get(as.modulo) : null, art = L.artigo !== undefined ? Mt._arts.get(L.artigo) : null, ln = [];
@@ -212,7 +212,7 @@ export function criarQuiz(H) {
   function retomar() { if (!s) return; SS.retomar(s, Date.now()); pausado = false; $("qOv").hidden = true; $("qOv").innerHTML = ""; $("qSc").hidden = false; $("qFix").hidden = false; tempo(); }
   const aoSair = () => { if (ativa && s && !s.fimFeito) pausar(); };
   function folha(html, ligar) { $("qOv").hidden = false; $("qOv").innerHTML = `<div class="qfolha">${html}</div>`; $("qSc").hidden = true; $("qFix").hidden = true; ligar($("qOv")); }
-  function fecharFolha() { $("qOv").hidden = true; $("qOv").innerHTML = ""; if (!s || s.fimFeito) return; $("qSc").hidden = false; $("qFix").hidden = false; retomar(); }
+  function fecharFolha() { $("qOv").hidden = true; $("qOv").innerHTML = ""; if (!s || s.fimFeito) return; retomar(); }
   function menu() {
     if (!A()) return; SS.pausar(s, Date.now()); pausado = true; cancelarAuto();
     folha(`<h2>Sessão</h2><button class="qprim" id="mCont">Continuar</button><button id="mSai">Sair e retomar depois</button><button id="mEnc">Encerrar sessão</button><button id="mCron">${pref("pref:cron", false) ? "Ocultar" : "Mostrar"} cronômetro</button>`, o => {
