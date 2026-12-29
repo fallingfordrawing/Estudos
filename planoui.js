@@ -5,6 +5,7 @@ import { today } from "./srs.js";
 import * as SS from "./sessao.js";
 import * as PJ from "./projecao.js";
 import * as MO from "./modulos.js";
+import { sabadoDe } from "./estatisticas.js";
 import { cartaoMateria, avisoMeta, feitasHTML, montarPlano, editorDia, ligarDia } from "./inicio.js";
 
 const { diaDeISO, isoDeDia, num, minutosDe, metaDe } = SS;
@@ -45,7 +46,7 @@ async function cronograma(H, abrir) {
   catch (e) { box.innerHTML = `<h2>Próximos 7 dias</h2><p class="hint">Não foi possível montar a visão agora. O restante do Plano continua funcionando.</p>`; return; }
   if (vez !== box._vez) return; // outra mudança já pediu um cálculo mais novo
   const situacao = (d, i) => i > 0 ? " <small>(estimativa)</small>" : d.restante < 5 ? " <small>(meta cumprida; continuar é opcional)</small>" : d.completo ? " <small>(plano concluído; continuar é opcional)</small>" : d.feitas.length ? ` <small>(${d.total} min já estudados)</small>` : "";
-  box.innerHTML = `<h2>Próximos 7 dias</h2><p class="hint">Hoje é o mesmo plano do Início. Os outros dias são uma estimativa: supõem que cada dia previsto foi estudado e se refazem com o que você realmente estudar. Você escolhe o que fazer em cada dia.</p>` + dias.map((d, i) => `<details class="dia" data-d="${d.dia}" ${i === 0 || d.dia === abrir ? "open" : ""}><summary><b>${esc(SS.rotuloDia(d.dia, hoje))}</b> · ${d.itens.length ? `${d.minutos} min` : i === 0 && d.completo ? "concluído" : "livre"}${situacao(d, i)}<span class="dnm">${esc(d.itens.map(x => x.nome).join(" · "))}</span></summary>
+  box.innerHTML = `<h2>Próximos 7 dias</h2><p class="hint">Hoje é o mesmo plano do Início. Os outros dias são uma estimativa: supõem que cada dia previsto foi estudado e se refazem com o que você realmente estudar. Você escolhe o que fazer em cada dia.</p>` + dias.map((d, i) => `<details class="dia" data-d="${d.dia}" ${i === 0 || d.dia === abrir ? "open" : ""}><summary><b>${esc(SS.rotuloDia(d.dia, hoje))}</b> · ${d.itens.length ? `${d.minutos} min` : i === 0 && d.completo ? "concluído" : "livre"}${situacao(d, i)}<span class="dnm">${esc(d.itens.map(x => x.nome).concat(sabadoDe(d.dia) != null ? "Revisão Semanal" : []).join(" · "))}</span></summary>${sabadoDe(d.dia) != null ? `<p class="hint">Revisão Semanal: releituras do que mais pediu atenção, no Início, ${i === 0 ? "hoje" : "neste dia"}, quando há indícios suficientes. É opcional e não ocupa os minutos do plano.</p>` : ""}
     ${i === 0 && d.feitas.length ? `<p class="hl">Já estudado hoje</p>${feitasHTML(d.feitas, esc)}${d.itens.length ? `<p class="hl">${d.voluntario ? "Se quiser continuar" : "Ainda no plano"}</p>` : ""}` : ""}${d.itens.length ? d.itens.map(x => cartaoMateria(x, H, { semBotoes: true, futuro: i > 0 })).join("") : i === 0 && d.completo ? "" : `<p class="hint">Nada pede revisão neste dia. Estude o que preferir.</p>`}
     ${d.personalizado ? `<p class="hint">Dia personalizado por você.</p>` : ""}${avisoMeta(d, esc)}<div class="hrow"><button class="sec" data-pers="${d.dia}">Personalizar o dia</button>${d.personalizado ? `<button class="sec" data-auto="${d.dia}">Voltar ao automático</button>` : ""}</div><div class="dped" id="dp${d.dia}" hidden></div></details>`).join("");
   ligarDia(H, box, d => cronograma(H, d));

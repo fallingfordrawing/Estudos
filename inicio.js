@@ -3,6 +3,7 @@ import * as DB from "./db.js";
 import * as SS from "./sessao.js";
 import { today } from "./srs.js";
 import { teoriaInicio, ligarTeoria } from "./modulosui.js";
+import { revisaoSemanal } from "./estatui.js";
 const { num, minutosDe, metaDe, plural } = SS;
 
 const MODOS = [["tempo", "Por tempo", "Padrão: o app escolhe o que estudar em cada matéria."], ["quantidade", "Por quantidade", "Uma rodada com o número de questões que você escolher."], ["sequencial", "Módulo em sequência", "Na ordem da apostila. Escolha abaixo: só as inéditas, ou todas as atividades do módulo (treino livre)."], ["livre", "Treino livre", "Tudo embaralhado. Não muda sua memória nem sua agenda."]];
@@ -125,6 +126,8 @@ export async function viewInicio(H, lacs) {
   h += `</section>`;
   h += H.bannerBackup().replace('class="banner info"', 'class="banner info discreto"');  // aviso de backup: discreto, abaixo do cartão Hoje
   h += teoriaInicio(H);
+  let rev = null; if (temG2) try { rev = await revisaoSemanal(H, cen, res.rows || [], adicional); } catch (e) { console.error(e); } // 1.2.13: sábado e domingo; se falhar, o Início segue sem ela
+  if (rev) h += rev.html;
   if (temG2) {
     const feitoPlano = sug && sug.feitas.length > 0;
     const tit = !sug ? "Sugestão para hoje" : sug.voluntario ? "Se quiser continuar" : sug.personalizado ? "Seu plano para hoje" : feitoPlano ? "Ainda no plano de hoje" : "Sugestão para hoje";
@@ -139,7 +142,7 @@ export async function viewInicio(H, lacs) {
   const antigas = [...MATS.values()].map(M => [M, (H.ACTIVE.get(M.id) || new Set()).size]).filter(x => x[1] > 0);
   if (antigas.length) h += `<details class="box" id="dAnt" ${!algumG2 ? "open" : ""}><summary>Treino livre · sistema anterior</summary><p class="hint">Atividades antigas ficam só aqui, sem memória nova e sem agenda.</p><div class="mats">${antigas.map(([M, n]) => `<button class="mat" data-m="${esc(M.id)}"><span class="mn">${esc(M.nome)}</span><span class="ms"><span><b>${n}</b> atividades</span></span></button>`).join("")}</div><div class="hrow"><button id="hAnt">Todas juntas, embaralhadas</button></div></details>`;
   if (!vale()) return;
-  $("view").innerHTML = h; H.bindBanners(); ligarTeoria(H, () => viewInicio(H));
+  $("view").innerHTML = h; H.bindBanners(); ligarTeoria(H, () => viewInicio(H)); if (rev) rev.ligar($("rsem"));
   const q = s => $("view").querySelector(s), blocos = L => blocosDe(L, minDe), opc = { ordem, minDe, cen, concl, adicional };
   if (q("#hCont")) q("#hCont").onclick = () => H.retomarSessao(snap);
   if (q("#hGo")) q("#hGo").onclick = () => H.iniciarSessao({ modo: "tempo", adicional: !!(sug && sug.voluntario), blocos: usaSug ? blocos(sug.itens) : simples.map(M => ({ materia: M.id, minutos: minDe(M.id) })) });
