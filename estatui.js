@@ -1,4 +1,4 @@
-// estatui.js — Etapa 4.5, refeita na 1.2.2: Estatísticas (só o sistema novo) e resumo da cobertura no Plano. Só leitura; nada é calculado no Início.
+// estatui.js — Etapa 4.5, refeita na 1.2.2: Estatísticas (só o sistema novo) e resumo da cobertura no Plano, só leitura; Revisão Semanal do Início (1.2.13).
 import * as DB from "./db.js";
 import * as M from "./memoria.js";
 import * as E from "./estatisticas.js";
@@ -42,15 +42,56 @@ function cartaoEvolucao(D, hoje) {
   ${graf}${rec || dom ? `<p>${rec ? `<b>${rec}</b> ${rec === 1 ? "conhecimento recuperado" : "conhecimentos recuperados"} nesta semana (antes havia erro; em outro dia, acerto sem dúvida).` : ""}${dom ? ` <b>${dom}</b> ${dom === 1 ? "já é dominado" : "já são dominados"}.` : ""}</p>` : ""}
   ${acu.resp || acu.livre ? `<details class="ming"><summary>Respostas por tipo</summary><table class="rep"><tr><th></th><th class="n">7 dias</th><th class="n">Total</th></tr>${tipo("Acertos seguros", "normais")}${tipo("Acertos com dúvida", "duvidas")}${tipo("Chutes", "chutes")}${tipo("Erros", "erros")}${tipo("Total", "resp")}</table>${acu.livre ? `<p class="hint">Treino livre e repescagem: ${acu.livre} (fora destes números).</p>` : ""}</details><p class="hint">Acerto = certo, sem dúvida nem chute.</p>` : `<p class="hint">Os números aparecem depois das primeiras respostas.</p>`}</div>`;
 }
-function cartaoAtencao(H, D, hoje, textos, pers) {
-  const { esc, fmt } = H, dg = E.diagnostico(D.esp.size ? D.rows.filter(r => { const l = D.lac.get(r.u); return !l || !D.esp.has(materiaDe(r.u) + ":" + l.mod); }) : D.rows, D.lac, hoje);
-  const mods = dg.map(x => { const m = materiaDe(x.id), mod = MO.moduloDaChave(x.id), Mt = H.MATS.get(m);
-    return `<div class="aten"><h3>${esc(Mt ? Mt.nome : m)} · ${esc(mod)} ${esc(nomeMod(Mt, mod))}</h3><p>${plural(x.resp, "resposta", "respostas")} em ${plural(x.dias, "dia", "dias")}.${x.umDia ? " Houve bastante dificuldade logo no primeiro contato; a recorrência só pode ser avaliada com mais dias." : ""}${x.assuntos.length ? ` Principais assuntos: ${x.assuntos.map(a => `${esc(a.ass)}${a.paginas.length ? " (" + esc(a.paginas.join(", ")) + ")" : ""}`).join("; ")}.` : ""}</p>
-    ${x.indicios.length ? `<p class="hint">Indício${x.indicios.length > 1 ? "s" : ""}: ${x.indicios.map(i => IND[i]).join(", ")}. ${x.indicios.map(i => E.ORIENTACAO[i]).join(" ")}</p>` : ""}<button class="sec dgRev" data-m="${esc(m)}" data-mod="${esc(mod)}">Revisar este módulo</button></div>`; }).join("");
-  const itens = pers.map((x, i) => { const l = textos[i], Mt = H.MATS.get(x.materia); if (!l) return "";
-    return `<details class="pers"><summary>${esc((l.enunciado || "").replace(/_{2,}/g, "…").replace(/\*\*/g, ""))}<small>${esc(Mt ? Mt.nome : x.materia)} · ${esc(x.mod)} ${esc(nomeMod(Mt, x.mod))}</small></summary><p><b>Resposta:</b> ${fmt(l.resposta || "")}</p>${l.explicacao ? `<p>${fmt(l.explicacao)}</p>` : ""}<p class="hint">${(D.lac.get(x.u) || {}).ref ? `Apostila, ${esc(D.lac.get(x.u).ref)}. ` : ""}Difícil em ${x.dias} dias diferentes. ${x.volta <= hoje ? "Já pode voltar na próxima sessão da matéria." : `Pode voltar a partir de ${SS.fmtDia(x.volta)}: o intervalo ajuda a fixar mais do que repetir em seguida.`}</p></details>`; }).join("");
-  return `<div class="box"><h2>O que pede atenção</h2>${mods || `<p>Ainda não há respostas suficientes para indicar um módulo. Continue estudando normalmente.</p>`}
-  ${itens ? `<h3>Conhecimentos que valem uma releitura</h3><p class="hint">Voltaram a ser difíceis em dias diferentes. Toque para reler a explicação antes da próxima prática.</p>${itens}` : ""}${mods || itens ? `<p class="hint">São indícios para orientar a revisão, não conclusões.</p>` : ""}</div>`;
+/* ---------- 1.2.13: Revisão Semanal (sábado e domingo, no Início; substitui “O que pede atenção” e “Conhecimentos que valem uma releitura”) ---------- */
+/** {v, sab, mods, pers, feitos}: escolhida na primeira abertura do fim de semana e mantida até domingo. Vai no backup. Só guarda a lista e as marcas de releitura: nada de memória ou agenda. */
+export const REVISAO = "pref:revisaoSemanal";
+const daSemana = (g, sab) => g && g.v === 1 && g.sab === sab && [g.mods, g.pers, g.feitos].every(Array.isArray) ? g : null;
+async function escolherRevisao(H, sab, hoje) {
+  const D = await carregar(H), rows = D.esp.size ? D.rows.filter(r => { const l = D.lac.get(r.u); return !l || !D.esp.has(materiaDe(r.u) + ":" + l.mod); }) : D.rows, ids = new Map();
+  for (const l of D.lacs) { const x = D.lac.get(l.uid), k = l.materia + ":" + x.mod + "|" + x.ass; if (!ids.has(k)) ids.set(k, new Set()); ids.get(k).add(l.assunto); }
+  const mods = E.prioritarios(rows, D.lac, hoje).map(x => ({ id: x.id, resp: x.resp, dias: x.dias, umDia: x.umDia, indicios: x.indicios, assuntos: x.assuntos.map(a => ({ ass: a.ass, ids: [...ids.get(x.id + "|" + a.ass) || []], paginas: a.paginas })) }));
+  const pers = E.persistentes(D.nuc, D.mem, D.rows, hoje).map(x => ({ k: x.k, u: x.u, materia: x.materia, mod: x.mod, dias: x.dias, ref: (D.lac.get(x.u) || {}).ref || null }));
+  return { v: 1, sab, mods, pers, feitos: [] };
+}
+const paginas = L => L.map(p => p.replace(/^p\. /, "")).sort((a, b) => parseInt(a) - parseInt(b)).join(", ");
+/** Questões só dos assuntos indicados: o mesmo planejador da sessão; se ele não tiver nada para agora (revisões ainda no intervalo), treino livre do que já foi visto, que não muda memória nem agenda. */
+function questoesDe(H, c, x) {
+  const as = new Set(x.assuntos.flatMap(a => a.ids)); if (!c || !as.size) return null;
+  const n = SS.planejar(c.base, Object.assign({}, c.o, { assuntos: as, minutos: SS.PADRAO_MIN, minutosBloco: SS.PADRAO_MIN })).plano.itens.length;
+  if (n) return { n, cfg: { modo: "tempo", blocos: [{ materia: materiaDe(x.id), minutos: SS.PADRAO_MIN, modulos: [MO.moduloDaChave(x.id)], assuntos: [...as] }] } };
+  const ja = new Set(), L = c.base.lacs.filter(l => { const k = M.chave(l.materia, l); return as.has(l.assunto) && c.base.mem.has(k) && !ja.has(k) && ja.add(k); });
+  return L.length ? { n: L.length, livre: true, cfg: { modo: "livre", blocos: [{ materia: "*", fila: SS.listaLivre(L, Date.now()) }] } } : null;
+}
+/** Quadro do Início no fim de semana. cen e rows: o que o Início já leu (planejador e respostas recentes). Devolve {html, ligar} ou null (dia de semana, ou nenhum módulo liberado). */
+export async function revisaoSemanal(H, cen, rows, adicional) {
+  const { esc, fmt, PREF } = H, hoje = today(), sab = E.sabadoDe(hoje); if (sab == null) return null;
+  let g = daSemana(PREF.get(REVISAO), sab);
+  if (!g) { const x = await escolherRevisao(H, sab, hoje); g = daSemana(PREF.get(REVISAO), sab) || x; if (g === x && (x.mods.length || x.pers.length)) H.setPref(REVISAO, x); } // lista vazia não é guardada: ela aparece assim que houver indícios suficientes
+  const mods = g.mods.filter(x => H.MATS.has(materiaDe(x.id)) && H.liberado(x.id)), [txt, mem] = await Promise.all([DB.getMany("lacunas", g.pers.map(x => x.u)), DB.getMany("memoria", g.pers.map(x => x.k))]), dr = E.diasRecentes(rows, hoje);
+  const pers = g.pers.map((x, i) => ({ x, l: txt[i], e: mem[i] })).filter(({ x, l }) => l && H.MATS.has(x.materia) && (!x.mod || H.liberado(x.materia + ":" + x.mod)));
+  const titulo = (m, mod) => { const Mt = H.MATS.get(m); return `${esc(Mt.nome)} · ${esc(mod)} ${esc(nomeMod(Mt, mod))}`; };
+  if (!mods.length && !pers.length) return { html: `<div class="box" id="rsem"><h2>Revisão Semanal</h2><p class="hint">Ainda não há indícios suficientes para recomendar uma releitura. Siga o plano de hoje normalmente.</p></div>`, ligar() {} };
+  const chaves = [], marca = k => { chaves.push(k); return `<input type="checkbox" data-rs="${esc(k)}" ${g.feitos.includes(k) ? "checked" : ""}`; }, qs = mods.map(x => questoesDe(H, cen && cen.get(materiaDe(x.id)), x));
+  const blocos = mods.map((x, i) => { const q = qs[i], tipos = x.indicios.map(t => IND[t]); // sem indício de erro: a dificuldade veio de dúvidas, chutes ou erros isolados
+    return `<section class="rsm"><h3>${titulo(materiaDe(x.id), MO.moduloDaChave(x.id))}</h3><p class="rst">${esc((tipos.join(", ") || "respostas ainda inseguras").replace(/^./, c => c.toUpperCase()))}</p>
+    ${x.assuntos.map(a => `<label class="pkc">${marca("a:" + x.id + "|" + a.ass)}><span>${esc(a.ass)}<small>${a.paginas.length ? `Apostila, p. ${esc(paginas(a.paginas))}` : "Página não informada: procure o assunto no módulo"}</small></span></label>`).join("")}
+    <details class="ming"><summary>Por que este módulo</summary><p class="hint">${plural(x.resp, "resposta", "respostas")} em ${plural(x.dias, "dia", "dias")}.${x.umDia ? " Houve bastante dificuldade logo no primeiro contato; a recorrência só pode ser avaliada com mais dias." : ""} ${x.indicios.map(t => E.ORIENTACAO[t]).join(" ")} São indícios para orientar a revisão, não conclusões.</p></details>
+    ${q ? `<div class="hrow"><button class="sec" data-rsq="${i}">${q.livre ? "Treinar" : "Praticar"} estes assuntos<small>${q.livre ? `${plural(q.n, "questão", "questões")} · treino livre: a revisão deles ainda está no intervalo` : `até ${SS.PADRAO_MIN} min · cerca de ${plural(q.n, "questão", "questões")}`}</small></button></div>` : ""}</section>`; }).join("");
+  const itens = pers.map(({ x, l, e }) => { const v = e ? E.voltaEm(e, l.relevancia, dr.get(x.k), hoje) : null, en = (l.enunciado || "").replace(/_{2,}/g, "…").replace(/\*\*/g, "");
+    return `<div class="rsp"><label class="pkc">${marca("k:" + x.k)} aria-label="${esc("Já reli: " + en)}"></label><details class="pers"><summary>${esc(en)}<small>${titulo(x.materia, x.mod)}</small></summary><p><b>Resposta:</b> ${fmt(l.resposta || "")}</p>${l.explicacao ? `<p>${fmt(l.explicacao)}</p>` : ""}<p class="hint">${x.ref ? `Apostila, ${esc(x.ref)}. ` : ""}Difícil em ${x.dias} dias diferentes.${v == null ? "" : v <= hoje ? " Já pode voltar na próxima sessão da matéria." : ` Pode voltar a partir de ${SS.fmtDia(v)}: o intervalo ajuda a fixar mais do que repetir em seguida.`}</p></details></div>`; }).join("");
+  const feitas = () => chaves.filter(k => g.feitos.includes(k)).length, conta = () => { const n = feitas(); return n === chaves.length ? "✓ concluída" : `${n} de ${chaves.length}`; };
+  return {
+    html: `<details class="box" id="rsem" ${feitas() < chaves.length ? "open" : ""}><summary><span>Revisão Semanal<small>Fim de semana de ${SS.fmtDia(sab)} e ${SS.fmtDia(sab + 1)}</small></span><em id="rsN" role="status">${conta()}</em></summary>
+    <p class="hint">Releituras para marcar no seu ritmo, até domingo. No próximo fim de semana vem uma lista nova. Marcar não muda sua memória nem seu plano.</p>${blocos}
+    ${itens ? `<h3 class="rsh">Dificuldades recorrentes</h3><p class="hint">Voltaram a ser difíceis em dias diferentes. Toque para reler a explicação.</p>${itens}` : ""}</details>`,
+    ligar(el) {
+      el.querySelectorAll("[data-rs]").forEach(c => c.onchange = () => {
+        const k = c.dataset.rs, a = daSemana(PREF.get(REVISAO), sab) || g; g = Object.assign({}, a, { feitos: a.feitos.filter(z => z !== k).concat(c.checked ? [k] : []) });
+        H.setPref(REVISAO, g); el.querySelector("#rsN").textContent = conta();
+      });
+      el.querySelectorAll("[data-rsq]").forEach(b => b.onclick = () => { const q = qs[+b.dataset.rsq]; H.iniciarSessao(Object.assign({ adicional: !q.livre && adicional([q.cfg.blocos[0].materia]) }, q.cfg)); });
+    }
+  };
 }
 function cartaoMemoria(H, D, hoje) {
   const { esc } = H, por = E.porMateria(D.nuc, D.mem, D.rows.filter(r => { const l = D.lac.get(r.u); return l && !D.esp.has(materiaDe(r.u) + ":" + l.mod); }), D.lac, hoje); if (!por.size) return `<div class="box"><h2>Cobertura e memória estimada</h2><p>${D.esp.size ? "Nenhum módulo liberado ainda. Registre a teoria estudada na aba Módulos." : "O sistema novo ainda não tem atividades neste aparelho."}</p></div>`;
@@ -66,13 +107,12 @@ function cartaoRevisoes(D, hoje) {
   return `<div class="box"><h2>Suas revisões</h2><p>Revisões disponíveis hoje: <b>${a.agora}</b>. Não é preciso zerar: o plano escolhe as mais importantes para o seu tempo, e as outras esperam.</p>
   <h3>Chegam nos próximos dias</h3><div class="bars">${a.dias.map((x, i) => `<div><span>${i === 0 ? "amanhã" : SS.fmtDia(x.d)}</span>${barra(x.n, mx)}<b>${x.n}</b></div>`).join("")}</div>${a.depois ? `<p class="hint">Mais adiante: ${a.depois}.</p>` : ""}<p class="hint">Conta o que você já viu e muda conforme as respostas.</p></div>`;
 }
-export async function viewEstat(H, D) {
-  const hoje = today(), pers = E.persistentes(D.nuc, D.mem, D.rows, hoje), txt = pers.length ? await DB.getMany("lacunas", pers.map(x => x.u)) : [];
-  return cartaoEvolucao(D, hoje) + cartaoAtencao(H, D, hoje, txt, pers) + cartaoMemoria(H, D, hoje) + cartaoRevisoes(D, hoje)
+export function viewEstat(H, D) {
+  const hoje = today();
+  return cartaoEvolucao(D, hoje) + cartaoMemoria(H, D, hoje) + cartaoRevisoes(D, hoje)
     + `<div class="box"><h2>Relatório para o Claude</h2><p class="hint">Gerado só neste aparelho, sem enunciados. Você decide se envia.</p><div class="hrow"><button id="btRelat">Gerar relatório</button></div></div>`;
 }
 export function ligar(H, D) {
-  document.querySelectorAll(".dgRev").forEach(b => b.onclick = () => H.iniciarSessao({ modo: "tempo", blocos: [{ materia: b.dataset.m, minutos: 15, modulos: [b.dataset.mod] }] }));
   const bt = document.getElementById("btRelat");
   if (bt) bt.onclick = () => {
     const rel = E.relatorio(D.rows, D.lac, D.sinal, D.marc, today()), blob = new Blob([JSON.stringify(rel)], { type: "application/json" }), a = document.createElement("a");

@@ -10,7 +10,7 @@ import * as EU from "./estatui.js";
 import * as MO from "./modulos.js";
 import { viewModulos, cronogramaHTML, cronogramaTexto, importarCronograma } from "./modulosui.js";
 
-export const APP_VERSION = "1.2.12";
+export const APP_VERSION = "1.2.13";
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const fmt = s => esc(s).replace(/\*\*(.+?)\*\*/g, "<mark>$1</mark>").replace(/\n/g, "<br>");
@@ -252,7 +252,8 @@ function bindBanners() {
   if ($("updGo")) $("updGo").onclick = aplicarUpdate;
   if ($("bkGo")) $("bkGo").onclick = () => go({ v: "manage", open: "backup" });
 }
-function viewHome(lacs) { SESSION = null; setTop("Estudos TJ-SP", false); return viewInicio(H, lacs); }
+let diaHome = 0; // dia em que o Início foi desenhado
+function viewHome(lacs) { SESSION = null; diaHome = S.today(); setTop("Estudos TJ-SP", false); return viewInicio(H, lacs); }
 
 /* ================= estatísticas ================= */
 async function viewStats() {
@@ -566,6 +567,7 @@ async function swSetup() {
 async function boot() {
   $("back").onclick = () => go({ v: "home" });
   document.querySelectorAll(".tabs button").forEach(b => b.onclick = () => go({ v: b.dataset.v }));
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && route.v === "home" && diaHome && diaHome !== S.today() && !SESSION && !QZ.ativa) go({ v: "home" }); }); // 1.2.13: o app ficou aberto e o dia virou: plano e Revisão Semanal do dia certo
   addEventListener("online", netInfo); addEventListener("offline", netInfo); netInfo();
   let g2; try { g2 = await loadAll(); aplicarAparencia(); } catch (e) {
     $("view").innerHTML = `<div class="banner err"><b>Não consegui abrir o armazenamento local.</b>${esc(e.message || e)}<br>Se estiver em navegação privada, saia dela. Feche outras abas deste app e abra de novo.</div>`; swSetup(); return;

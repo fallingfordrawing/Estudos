@@ -54,13 +54,13 @@ export function indicios(rowsK) {
 export const ORIENTACAO = { inicial: "Retomar a apostila deste módulo antes de novas questões.", esquecimento: "Reforçar a informação que já tinha sido acertada.", confusao: "Comparar os conceitos semelhantes na apostila." };
 
 const PESO = { erro: 1, chute: 0.6, duvida: 0.3, normal: 0 }, RELP = { alta: 1.2, media: 1, baixa: 0.8 };
-/** Diagnóstico semanal: até 2 módulos com resp ≥ 10, ≥ 5 núcleos distintos (versões do mesmo núcleo contam uma vez). Em um único dia só aparece dificuldade inicial; recorrência exige dias diferentes.
+/** Diagnóstico (padrão: últimos 7 dias): até n módulos com resp ≥ 10, ≥ 5 núcleos distintos (versões do mesmo núcleo contam uma vez). Em um único dia só aparece dificuldade inicial; recorrência exige dias diferentes.
  *  lac: Map u -> {mod, ass, ref, rel}. Sem dados suficientes: lista vazia (a tela informa de forma neutra). */
-export function diagnostico(rows, lac, hoje, n = 2) {
-  const j = janela(hoje), W = rows.filter(r => REG(r.md) && dentro(r, j)), por = porModulo(W, lac);
+export function diagnostico(rows, lac, hoje, n = 2, dias = 7) {
+  const j = janela(hoje, dias), W = rows.filter(r => REG(r.md) && dentro(r, j)), por = porModulo(W, lac);
   const res = [];
   for (const [id, L] of por) {
-    const nuc = new Set(L.map(r => r.k)), dias = new Set(L.map(r => r.d));
+    const nuc = new Set(L.map(r => r.k)), ds = new Set(L.map(r => r.d));
     if (L.length < MIN_RESP || nuc.size < MIN_ATIV) continue;
     let soma = 0, rel = 0; const kd = new Map();
     for (const r of L) { soma += PESO[classe(r)]; rel += RELP[(lac.get(r.u) || {}).rel] || 1; if (classe(r) === "erro") { if (!kd.has(r.k)) kd.set(r.k, new Set()); kd.get(r.k).add(r.d); } }
@@ -69,9 +69,27 @@ export function diagnostico(rows, lac, hoje, n = 2) {
     const ind = new Set(), ass = new Map();
     for (const X of agrupar(L, r => r.k).values()) for (const x of indicios(X)) ind.add(x);
     for (const r of L) if (classe(r) !== "normal") { const l = lac.get(r.u); const a = l.ass || "—"; if (!ass.has(a)) ass.set(a, { n: 0, refs: new Set() }); const e = ass.get(a); e.n++; if (l.ref) e.refs.add(l.ref); }
-    res.push({ id, umDia: dias.size < MIN_DIAS, score, resp: L.length, nucleos: nuc.size, dias: dias.size, indicios: [...ind], assuntos: [...ass].sort((a, b) => b[1].n - a[1].n).slice(0, 3).map(([a, e]) => ({ ass: a, paginas: [...e.refs].slice(0, 3) })) });
+    res.push({ id, umDia: ds.size < MIN_DIAS, score, resp: L.length, nucleos: nuc.size, dias: ds.size, indicios: [...ind], assuntos: [...ass].sort((a, b) => b[1].n - a[1].n).slice(0, 3).map(([a, e]) => ({ ass: a, paginas: [...e.refs].slice(0, 3) })) });
   }
   return res.filter(x => x.score >= 0.2).sort((a, b) => b.score - a.score || (a.id < b.id ? -1 : 1)).slice(0, n);
+}
+
+/* ---------- 1.2.13: Revisão Semanal ---------- */
+/** Sábado do fim de semana a que o dia pertence (null de segunda a sexta). */
+export const sabadoDe = dia => { const s = new Date(dia * 86400000).getUTCDay(); return s === 6 ? dia : s === 0 ? dia - 1 : null; };
+/** Até n módulos prioritários: o MESMO diagnóstico, aplicado aos últimos 7 dias, aos últimos 30 e a todo o histórico; de cada módulo vale o recorte em que a dificuldade é maior
+ *  (assim nem a dificuldade antiga some, nem muitos acertos antigos escondem a recente). A dificuldade de um conhecimento só conta se apareceu nos últimos 30 dias (janela da recorrência): a superada não volta.
+ *  Tipo, respostas e dias vêm de todo o histórico do módulo. */
+export function prioritarios(rows, lac, hoje, n = 3) {
+  const dif = r => classe(r) !== "normal", G = rows.filter(r => REG(r.md)), aberto = new Set(G.filter(r => dif(r) && r.d > hoje - 30).map(r => r.k)), V = G.filter(r => !dif(r) || aberto.has(r.k));
+  const melhor = new Map(), tudo = hoje - V.reduce((m, r) => Math.min(m, r.d), hoje) + 1;
+  for (const dias of [7, 30, tudo]) for (const x of diagnostico(V, lac, hoje, Infinity, dias)) if (!melhor.has(x.id) || x.score > melhor.get(x.id).score) melhor.set(x.id, x);
+  const por = porModulo(G, lac);
+  return [...melhor.values()].sort((a, b) => b.score - a.score || (a.id < b.id ? -1 : 1)).slice(0, n).map(x => {
+    const L = por.get(x.id), dias = new Set(L.map(r => r.d)).size, ind = new Set();
+    for (const [k, X] of agrupar(L, r => r.k)) if (aberto.has(k)) for (const i of indicios(X)) ind.add(i);
+    return Object.assign({}, x, { resp: L.length, dias, umDia: dias < MIN_DIAS, indicios: Object.keys(ORIENTACAO).filter(i => ind.has(i)) });
+  });
 }
 
 /** Situação por núcleo único: nunca | aprendendo | reforco | dominado (memoria). Memória estimada em faixas, sem percentuais. */
@@ -109,7 +127,7 @@ export function evolucao(rows, hoje) {
   return o;
 }
 /** Dias regulares de cada núcleo nos últimos 7 dias (base dos limites de repetição). */
-function diasRecentes(rows, hoje) { const m = new Map(); for (const r of rows) if (REG(r.md) && r.d > hoje - 7) { if (!m.has(r.k)) m.set(r.k, new Set()); m.get(r.k).add(r.d); } return m; }
+export function diasRecentes(rows, hoje) { const m = new Map(); for (const r of rows) if (REG(r.md) && r.d > hoje - 7) { if (!m.has(r.k)) m.set(r.k, new Set()); m.get(r.k).add(r.d); } return m; }
 /** Primeiro dia em que o núcleo pode voltar: vencimento da memória e limites de repetição do planejador. */
 export function voltaEm(est, rel, ds, hoje) {
   for (let d = hoje; d < hoje + 60; d++) if (d >= est.prox && !P.bloqueado({ est, rel, ultDia: est.ultima, dias7: [...(ds || [])].filter(x => x > d - 7).length }, d)) return d;

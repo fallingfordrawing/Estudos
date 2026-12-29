@@ -107,13 +107,13 @@ export function responderNoCtx(ctx, n, it, est, seg) {
   somarUso(ctx.usoSemana, it.pool, seg);
   if (it.tipo === "nova") { ctx.novasHoje++; if (it.pool === "rec") ctx.novasHojeRec++; somarNova(ctx.novasSemana, n); }
 }
-/** o: {minutos, minutosBloco, limite, modulos:Set|null, modDe(l), incDe(mod), nMaterias, diasSemana, params}. Tudo é relativo a base.dia (hoje ou um dia da projeção). */
+/** o: {minutos, minutosBloco, limite, modulos:Set|null, assuntos:Set|null (Revisão Semanal), modDe(l), incDe(mod), nMaterias, diasSemana, params}. Tudo é relativo a base.dia (hoje ou um dia da projeção). */
 export function montarCtx(base, o) {
   const { materia, dia } = base, jur = JURIDICAS.includes(materia), porK = new Map(), tamU = new Map(), ULT = new Map(), DN = densidades(base, o);
   for (const r of base.resp) if (r.d != null && (ULT.get(r.u) ?? -1e9) < r.d) ULT.set(r.u, r.d);
   for (const l of base.lacs) {
     const mod = o.modDe ? o.modDe(l) : null;
-    if (o.modulos && !o.modulos.has(mod)) continue;
+    if (o.modulos && !o.modulos.has(mod) || o.assuntos && !o.assuntos.has(l.assunto)) continue;
     const k = M.chave(materia, l); if (foraDaTeoria(base, mod, k)) continue; const tam = tamDe(base, l);
     tamU.set(l.uid, tam);
     let n = porK.get(k);
@@ -176,7 +176,7 @@ export function blocosExtra(blocos) {
 export function novaSessao(cfg, agora, dia) {
   return {
     v: 1, id: "s" + agora.toString(36), iniciada: agora, atualizada: agora, dia, modo: cfg.modo, cfg,
-    blocos: cfg.blocos.map(b => ({ materia: b.materia, modulos: b.modulos || null, orcMs: b.minutos ? Math.round(b.minutos * 60000) : null, blocoMin: b.bloco || b.minutos || null, qtd: b.qtd || null, gastoMs: 0, fila: b.fila ? b.fila.slice() : [], feitas: 0, desdePlano: 0, tempoDesdePlano: 0, replans: 0, segRef: null, planejado: !!b.fila, replanejar: false, fim: false })),
+    blocos: cfg.blocos.map(b => ({ materia: b.materia, modulos: b.modulos || null, assuntos: b.assuntos || null, orcMs: b.minutos ? Math.round(b.minutos * 60000) : null, blocoMin: b.bloco || b.minutos || null, qtd: b.qtd || null, gastoMs: 0, fila: b.fila ? b.fila.slice() : [], feitas: 0, desdePlano: 0, tempoDesdePlano: 0, replans: 0, segRef: null, planejado: !!b.fila, replanejar: false, fim: false })),
     rr: 0, pos: 0, atual: null, feitas: [], totalMs: 0, rodando: false, ult: null
   };
 }

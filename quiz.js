@@ -51,7 +51,7 @@ export function criarQuiz(H) {
     b.replanejar = false; b.desdePlano = 0; b.tempoDesdePlano = 0;
     if (mat === "*") { b.planejado = true; if (!b.fila.length) b.fim = true; return; }
     const Mt = MATS.get(mat), base = await SS.carregarBase(mat, { dia: today(), lacs: await lacunasG2(mat) });
-    const o = Object.assign(SS.opcoesDe(Mt, H.limite(), H.nMateriasG2()), { modulos: b.modulos ? new Set(b.modulos) : null, minutos: 1 });
+    const o = Object.assign(SS.opcoesDe(Mt, H.limite(), H.nMateriasG2()), { modulos: b.modulos ? new Set(b.modulos) : null, assuntos: b.assuntos ? new Set(b.assuntos) : null, minutos: 1 });
     b.planejado = true;
     if (s.modo === "sequencial") { b.fila = SS.listaSequencial(base, o); if (!b.fila.length) b.fim = true; return; }
     if (s.modo === "quantidade") {
