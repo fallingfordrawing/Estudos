@@ -282,7 +282,7 @@ export function planejarSessao(ctx) {
 }
 
 /**
- * Estimativa de cobertura até a data-limite (para o Plano): quantos núcleos nunca vistos cabem, por relevância.
+ * Estimativa de cobertura até a data-limite (usada pelos testes e pelo simulador; o Plano usa projecao.js): quantos núcleos nunca vistos cabem, por relevância.
  * Devolve { cabem, nunca: {alta, media, baixa}, cobertura: fração estimada (0–1) dos de relevância alta+média }.
  */
 export function estimarCobertura(ctx) {

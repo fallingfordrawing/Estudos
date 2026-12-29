@@ -220,6 +220,8 @@ function destinoOrfao(o, M, ativos) {
   return { id, v };
 }
 const snapDe = est => ({ materias: Object.values(est).map(x => x.mat).filter(Boolean), lacunas: Object.values(est).flatMap(x => x.lac), arquivadas: Object.values(est).flatMap(x => x.arq), progresso: Object.values(est).flatMap(x => x.prog), orfaos: Object.values(est).flatMap(x => x.orf) });
+/** Ponto que só guarda progresso (histórico importado). */
+const snapProgresso = progresso => ({ materias: [], lacunas: [], arquivadas: [], progresso, orfaos: [], soProgresso: true });
 function registrar(t, tipo, resumo) { t.add("registro", { quando: new Date().toISOString(), tipo, resumo }); }
 
 /** 1.2.12: a memória é guardada por conhecimento (núcleo). Quando uma atualização junta uma atividade a outro núcleo e o antigo fica sem nenhuma atividade ativa, a memória antiga é COPIADA para o novo.
@@ -365,14 +367,15 @@ export async function aplicarLacunas(plano) {
   const res = { novas: 0, atualizadas: 0, arquivadas: 0, restauradas: 0, progressoAliases: 0, orfaosResolvidos: 0, orfaosEmConflito: 0, opEditadas: 0, opArquivadas: 0, opRestauradas: 0, memoriasLevadas: 0 };
   await DB.run(["materias", "lacunas", "arquivadas", "progresso", "orfaos", "memoria", "recuperacao", "registro"], t => {
     pontoRecuperacao(t, `Antes de importar o banco ${plano.arquivo}`, ids, snap);
+    const vivos = {}; // por matéria: id → atividade ativa ao fim da importação
     for (const m of ids) {
       const P = plano.porMateria[m], E = est[m];
       const mat = Object.assign({}, mesclarMat(E.mat, P.doArquivo), { atualizadoEm: new Date().toISOString() }); // 1.2.9: sobre a matéria de agora: outro arquivo da mesma importação pode tê-la mudado depois da prévia
       t.put("materias", mat);
-      const ativos = new Set(E.lac.map(x => x.id));
-      P.novas.forEach(L => { t.put("lacunas", L); ativos.add(L.id); res.novas++; });
-      P.alteradas.forEach(a => { if (a.usar === "arquivo") { t.put("lacunas", a.nova); res.atualizadas++; } });
-      P.arquivadasNoAparelho.forEach(a => { if (a.restaurar) { t.del("arquivadas", a.nova.uid); t.put("lacunas", a.nova); ativos.add(a.nova.id); res.restauradas++; } });
+      const ativos = vivos[m] = new Map(E.lac.map(x => [x.id, x]));
+      P.novas.forEach(L => { t.put("lacunas", L); ativos.set(L.id, L); res.novas++; });
+      P.alteradas.forEach(a => { if (a.usar === "arquivo") { t.put("lacunas", a.nova); ativos.set(a.nova.id, a.nova); res.atualizadas++; } });
+      P.arquivadasNoAparelho.forEach(a => { if (a.restaurar) { t.del("arquivadas", a.nova.uid); t.put("lacunas", a.nova); ativos.set(a.nova.id, a.nova); res.restauradas++; } });
       if (P.acaoAusentes === "arquivar") P.ausentes.forEach(u => { const L = E.lac.find(x => x.uid === u); if (L) { t.del("lacunas", u); t.put("arquivadas", Object.assign({}, L, { arquivadaEm: new Date().toISOString(), motivo: "ausente no banco importado" })); ativos.delete(L.id); res.arquivadas++; } });
       // progresso de IDs antigos (aliases) passa para o ID novo, com a regra de junção dos artefatos
       const al = mat.aliases || {};
@@ -401,18 +404,12 @@ export async function aplicarLacunas(plano) {
     }
     const agora = new Date().toISOString();
     for (const x of (plano.ops || []).filter(x => !x.erros.length)) {
-      const u = uidOf(x.materia, x.id);
-      if (x.op === "editar") { t.put("lacunas", Object.assign({}, x.depois, { uid: u, materia: x.materia, corrigidaEm: agora })); res.opEditadas++; }
-      else if (x.op === "arquivar") { t.del("lacunas", u); t.put("arquivadas", Object.assign({}, x.antes, { uid: u, materia: x.materia, arquivadaEm: agora, motivo: x.motivo })); res.opArquivadas++; }
-      else if (x.op === "restaurar") { const y = Object.assign({}, x.antes, { uid: u, materia: x.materia }); delete y.arquivadaEm; delete y.motivo; t.del("arquivadas", u); t.put("lacunas", y); res.opRestauradas++; }
+      const u = uidOf(x.materia, x.id), V = vivos[x.materia];
+      if (x.op === "editar") { t.put("lacunas", Object.assign({}, x.depois, { uid: u, materia: x.materia, corrigidaEm: agora })); V.set(x.id, x.depois); res.opEditadas++; }
+      else if (x.op === "arquivar") { t.del("lacunas", u); t.put("arquivadas", Object.assign({}, x.antes, { uid: u, materia: x.materia, arquivadaEm: agora, motivo: x.motivo })); V.delete(x.id); res.opArquivadas++; }
+      else if (x.op === "restaurar") { const y = Object.assign({}, x.antes, { uid: u, materia: x.materia }); delete y.arquivadaEm; delete y.motivo; t.del("arquivadas", u); t.put("lacunas", y); V.set(x.id, x.antes); res.opRestauradas++; }
     }
-    for (const m of ids) {
-      const P = plano.porMateria[m], fim = new Map(est[m].lac.map(x => [x.id, x]));
-      P.novas.forEach(x => fim.set(x.id, x)); P.alteradas.forEach(a => { if (a.usar === "arquivo") fim.set(a.nova.id, a.nova); }); P.arquivadasNoAparelho.forEach(a => { if (a.restaurar) fim.set(a.nova.id, a.nova); });
-      if (P.acaoAusentes === "arquivar") P.ausentes.forEach(u => { const L = est[m].lac.find(x => x.uid === u); if (L) fim.delete(L.id); });
-      for (const x of plano.ops) if (!x.erros.length && x.materia === m) { if (x.op === "editar") fim.set(x.id, x.depois); else if (x.op === "arquivar") fim.delete(x.id); else if (x.op === "restaurar") fim.set(x.id, x.antes); }
-      res.memoriasLevadas += levarMemoria(t, m, est[m].lac, [...fim.values()], snap.novas.memoria.filter(x => x.materia === m));
-    }
+    for (const m of ids) res.memoriasLevadas += levarMemoria(t, m, est[m].lac, [...vivos[m].values()], snap.novas.memoria.filter(x => x.materia === m));
     registrar(t, "importar-lacunas", Object.assign({ arquivo: plano.arquivo, materias: ids, formato: plano.v2 ? 2 : 1 }, res));
   });
   await podarRecuperacao();
@@ -451,7 +448,7 @@ async function lerHistorico(o) {
     if (!o.materias || typeof o.materias !== "object") throw new Error("Histórico sem matérias.");
     for (const [m, g] of Object.entries(o.materias)) { if (!g || typeof g.it !== "object") continue; grupos.push({ materia: mats.some(x => x.id === m) ? m : null, app: (g.legado && g.legado.chaveArtefato) || "", nome: g.nome || m, exportado: o.exportadoEm || null, it: g.it, v3: false }); }
   } else if (fmt === FORMATOS.backup) {
-    const by = {}; (o.progresso || []).forEach(r => { if (r && r.materia && r.id) (by[r.materia] = by[r.materia] || {})[r.id] = [r.s, r.p, r.due, r.ok, r.err]; });
+    const by = {}; (o.progresso || []).forEach(r => { if (r && r.materia && r.id) (by[r.materia] = by[r.materia] || {})[r.id] = toArr(r); });
     for (const [m, it] of Object.entries(by)) grupos.push({ materia: mats.some(x => x.id === m) ? m : null, app: "", nome: m, exportado: o.criadoEm || null, it, v3: false });
   } else throw new Error("Este arquivo não é um histórico reconhecido.");
   return { grupos, mats };
@@ -500,7 +497,7 @@ export async function aplicarHistorico(plano) {
   const res = { importados: 0, atualizados: 0, conflitosArquivo: 0, conflitosAparelho: 0, orfaos: 0, inconsistentes: 0 };
   const agora = new Date().toISOString();
   await DB.run(["progresso", "orfaos", "recuperacao", "registro", "meta"], t => {
-    pontoRecuperacao(t, `Antes de importar o histórico ${plano.arquivo}`, [...new Set(mats)], { materias: [], lacunas: [], arquivadas: [], progresso: snap.progresso, orfaos: [], soProgresso: true });
+    pontoRecuperacao(t, `Antes de importar o histórico ${plano.arquivo}`, [...new Set(mats)], snapProgresso(snap.progresso));
     for (const g of plano.grupos) {
       const m = g.materia;
       if (m) {
@@ -543,6 +540,7 @@ export async function exportarHistorico(materiaId) {
 // Ficam de fora, como no v1: pontos de recuperação, registro de operações e as marcas de controle do próprio backup
 // (restaurá-las liberaria a trava de backup sem um backup novo). Nada disso faz parte do estado de estudo.
 const DADOS_V1 = ["materias", "lacunas", "arquivadas", "progresso", "orfaos"];
+const porNovas = (t, o) => DB.STORES_NOVAS.forEach(s => (o[s] || []).forEach(x => t.put(s, x)));
 export const PLANO_DIA = "pref:planoDia"; // lista de matérias sugeridas hoje: refeita a cada dia, não entra em backup nem em ponto de recuperação
 const CONTROLE_META = ["ultimoBackup", "ultimoBackupCompleto", "respostasDesdeBackup", PLANO_DIA];
 const metaPersistente = x => !!x && typeof x.k === "string" && !CONTROLE_META.includes(x.k);
@@ -609,7 +607,7 @@ export async function restaurarBackup(plano, opcoes = {}) {
     atual.meta.forEach(x => t.del("meta", x.k)); t.del("meta", PLANO_DIA);
     o.materias.forEach(x => t.put("materias", x)); o.lacunas.forEach(x => t.put("lacunas", x)); (o.arquivadas || []).forEach(x => t.put("arquivadas", x));
     o.progresso.forEach(x => t.put("progresso", x)); (o.orfaos || []).forEach(x => { const y = Object.assign({}, x); delete y.n; t.add("orfaos", y); });
-    if (v2) DB.STORES_NOVAS.forEach(s => (o[s] || []).forEach(x => t.put(s, x)));
+    if (v2) porNovas(t, o);
     (o.meta || []).forEach(x => { if (v2 ? metaPersistente(x) : (x && /^pref:/.test(x.k))) t.put("meta", x); });
     registrar(t, "restaurar-backup", Object.assign({ formato: v2 ? 2 : 1 }, plano.contagem));
   });
@@ -618,7 +616,11 @@ export async function restaurarBackup(plano, opcoes = {}) {
 }
 
 /* ---------------- 4. pontos de recuperação ---------------- */
-export async function listarRecuperacao() { return (await DB.getAll("recuperacao")).map(r => ({ n: r.n, criadoEm: r.criadoEm, motivo: r.motivo, escopo: r.escopo, materias: r.materias, n_lac: (r.dados.lacunas || []).length, n_prog: (r.dados.progresso || []).length, soProgresso: !!r.dados.soProgresso })).reverse(); }
+export async function listarRecuperacao() { // um ponto por vez: cada um pode ter vários MB
+  const out = [];
+  for (const n of (await DB.getAllKeys("recuperacao")).reverse()) { const r = await DB.get("recuperacao", n); if (r) out.push({ n: r.n, criadoEm: r.criadoEm, motivo: r.motivo, escopo: r.escopo, materias: r.materias, n_lac: (r.dados.lacunas || []).length, n_prog: (r.dados.progresso || []).length, soProgresso: !!r.dados.soProgresso }); }
+  return out;
+}
 // Pontos sem `dados.novas` foram criados antes do sistema novo (1.1.x) ou só guardam progresso. Voltar a um ponto antigo
 // quando já existem dados do sistema novo (nas matérias do ponto, ou em qualquer lugar se o ponto é “tudo”) exige
 // confirmação: esses dados são retirados (o estado volta a ser o do ponto) e ficam no ponto criado antes da volta.
@@ -650,18 +652,18 @@ export async function restaurarPonto(n, opcoes = {}) {
   // 1.2.0: pontos “tudo” guardam também as stores novas e o meta persistente (`novas`); pontos antigos, sem `novas`, não as tocam
   await DB.run(TODAS.concat(["recuperacao", "registro", "meta"]), t => {
     t.del("meta", PLANO_DIA); if (!d.soProgresso) t.put("meta", { k: FEITA, v: 0 }); // o ponto pode ser anterior à 1.2.4: confere de novo os módulos sem data (sem repetir o aviso)
-    pontoRecuperacao(t, `Antes de voltar ao ponto de ${new Date(r.criadoEm).toLocaleString("pt-BR")}`, r.escopo === "tudo" ? null : r.materias, d.soProgresso ? { materias: [], lacunas: [], arquivadas: [], progresso: atual.progresso, orfaos: [], soProgresso: true } : r.escopo === "tudo" ? snapTudo(atual) : { materias: atual.materias, lacunas: atual.lacunas, arquivadas: atual.arquivadas, progresso: atual.progresso, orfaos: atual.orfaos, orfaosAusentes: ausentes, novas: novasAtual });
+    pontoRecuperacao(t, `Antes de voltar ao ponto de ${new Date(r.criadoEm).toLocaleString("pt-BR")}`, r.escopo === "tudo" ? null : r.materias, d.soProgresso ? snapProgresso(atual.progresso) : r.escopo === "tudo" ? snapTudo(atual) : Object.assign({}, atual, { orfaosAusentes: ausentes, novas: novasAtual }));
     if (r.escopo === "tudo") {
       DADOS_V1.forEach(s => t.clear(s));
-      if (d.novas) { DB.STORES_NOVAS.forEach(s => t.clear(s)); atual.meta.forEach(x => t.del("meta", x.k)); DB.STORES_NOVAS.forEach(s => (d.novas[s] || []).forEach(x => t.put(s, x))); (d.novas.meta || []).forEach(x => { if (metaPersistente(x)) t.put("meta", x); }); }
+      if (d.novas) { DB.STORES_NOVAS.forEach(s => t.clear(s)); atual.meta.forEach(x => t.del("meta", x.k)); porNovas(t, d.novas); (d.novas.meta || []).forEach(x => { if (metaPersistente(x)) t.put("meta", x); }); }
       else if (av.novos) { DB.STORES_NOVAS.forEach(s => t.clear(s)); atual.meta.forEach(x => { if (!/^pref:/.test(x.k)) t.del("meta", x.k); }); } // ponto antigo confirmado: estado anterior ao sistema novo
     }
     else {
       if (novasAtual) { // matérias: stores novas dessas matérias voltam ao que o ponto guardou (ponto antigo confirmado: ficam vazias)
         DB.STORES_NOVAS.forEach(s => novasAtual[s].forEach(x => t.del(s, x[CHAVE_NOVA[s]])));
-        if (d.novas) DB.STORES_NOVAS.forEach(s => (d.novas[s] || []).forEach(x => t.put(s, x)));
+        if (d.novas) porNovas(t, d.novas);
       }
-      const sets = d.soProgresso ? ["progresso"] : ["materias", "lacunas", "arquivadas", "progresso", "orfaos"];
+      const sets = d.soProgresso ? ["progresso"] : DADOS_V1;
       const cur = { materias: atual.materias.map(x => x.id), lacunas: atual.lacunas.map(x => x.uid), arquivadas: atual.arquivadas.map(x => x.uid), progresso: atual.progresso.map(x => x.uid), orfaos: atual.orfaos.map(x => x.n) };
       sets.forEach(s => cur[s].forEach(k => t.del(s, k)));
       if (!d.soProgresso) (d.orfaosAusentes || []).forEach(n => t.del("orfaos", n));
@@ -792,25 +794,22 @@ export async function aplicarCorrecoes(plano) {
   const agora = new Date().toISOString();
   await DB.run(["materias", "lacunas", "arquivadas", "progresso", "orfaos", "memoria", "recuperacao", "registro"], t => {
     pontoRecuperacao(t, `Antes de aplicar as correções ${plano.arquivo}`, ids, snapC);
+    const vivos = Object.fromEntries(ids.map(m => [m, new Map(est[m].lac.map(x => [x.id, x]))])); // atividades ativas ao fim das correções
     for (const p of ops) {
-      const u = uidOf(p.materia, p.id);
+      const u = uidOf(p.materia, p.id), V = vivos[p.materia];
       if (p.op === "editar-materia") { t.put("materias", Object.assign({}, p.mat, { atualizadoEm: agora })); res.materias++; }
-      else if (p.op === "editar") { t.put("lacunas", Object.assign({}, p.depois, { corrigidaEm: agora })); res.editadas++; }
-      else if (p.op === "adicionar") { t.put("lacunas", p.depois); res.adicionadas++; }
-      else if (p.op === "arquivar") { t.del("lacunas", u); t.put("arquivadas", Object.assign({}, p.antes, { arquivadaEm: agora, motivo: p.motivo || "correção" })); res.arquivadas++; }
-      else if (p.op === "restaurar") { const x = Object.assign({}, p.antes); delete x.arquivadaEm; delete x.motivo; t.del("arquivadas", u); t.put("lacunas", x); res.restauradas++; }
+      else if (p.op === "editar") { t.put("lacunas", Object.assign({}, p.depois, { corrigidaEm: agora })); V.set(p.id, p.depois); res.editadas++; }
+      else if (p.op === "adicionar") { t.put("lacunas", p.depois); V.set(p.depois.id, p.depois); res.adicionadas++; }
+      else if (p.op === "arquivar") { t.del("lacunas", u); t.put("arquivadas", Object.assign({}, p.antes, { arquivadaEm: agora, motivo: p.motivo || "correção" })); V.delete(p.id); res.arquivadas++; }
+      else if (p.op === "restaurar") { const x = Object.assign({}, p.antes); delete x.arquivadaEm; delete x.motivo; t.del("arquivadas", u); t.put("lacunas", x); V.set(p.id, p.antes); res.restauradas++; }
       else if (p.op === "excluir") {
-        t.del(p.estava, u);
+        t.del(p.estava, u); V.delete(p.id);
         const pr = est[p.materia].prog.find(r => r.uid === u);
         if (pr) { t.del("progresso", u); t.add("orfaos", { materia: p.materia, id: p.id, v: toArr(pr), v4: true, motivo: "lacuna excluída", lacuna: p.antes, origem: plano.arquivo, quando: agora }); res.progressoGuardado++; }
         res.excluidas++;
       }
     }
-    for (const m of ids) {
-      const fim = new Map(est[m].lac.map(x => [x.id, x]));
-      for (const p of ops) if (p.materia === m) { if (p.op === "editar" || p.op === "adicionar") fim.set(p.depois.id, p.depois); else if (p.op === "arquivar" || p.op === "excluir") fim.delete(p.id); else if (p.op === "restaurar") fim.set(p.id, p.antes); }
-      res.memoriasLevadas += levarMemoria(t, m, est[m].lac, [...fim.values()], snapC.novas.memoria.filter(x => x.materia === m));
-    }
+    for (const m of ids) res.memoriasLevadas += levarMemoria(t, m, est[m].lac, [...vivos[m].values()], snapC.novas.memoria.filter(x => x.materia === m));
     registrar(t, "aplicar-correcoes", Object.assign({ arquivo: plano.arquivo, descricao: plano.descricao }, res));
   });
   await podarRecuperacao();
@@ -826,7 +825,7 @@ export async function acaoLacuna(op, materia, id) {
 
 /* ---------------- 6. verificação de integridade ---------------- */
 export async function verificarIntegridade() {
-  const [mats, lac, arq, prog, orf] = await Promise.all(["materias", "lacunas", "arquivadas", "progresso", "orfaos"].map(s => DB.getAll(s)));
+  const [mats, lac, arq, prog, orf] = await Promise.all(DADOS_V1.map(s => DB.getAll(s)));
   const M = new Map(mats.map(m => [m.id, m]));
   const problemas = [];
   const add = (tipo, txt) => problemas.push({ tipo, txt });
@@ -904,7 +903,7 @@ export const CAMPOS_EXTRAS = ["nOpcoes", "geracao", "relevancia", "nucleo"];
 const extraDe = L => { const n = Array.isArray(L.opcoes) ? L.opcoes.length : 3, g = geracaoDe(L); return n === 3 && g === 1 && L.relevancia === undefined && L.nucleo === undefined ? null : [n, g, L.relevancia ?? null, L.nucleo ?? null]; };
 export async function gerarIndice(appVersao, partOfFn) {
   const [mats, lac, arq] = await Promise.all(["materias", "lacunas", "arquivadas"].map(s => DB.getAll(s)));
-  const out = { formato: "tj-indice", versaoFormato: 1, geradoEm: new Date().toISOString(), appVersao: appVersao || "", total: lac.length, totalArquivadas: arq.length, camposLacuna: CAMPOS_INDICE, materias: [] };
+  const out = { formato: "tj-indice", versaoFormato: VF.indice, geradoEm: new Date().toISOString(), appVersao: appVersao || "", total: lac.length, totalArquivadas: arq.length, camposLacuna: CAMPOS_INDICE, materias: [] };
   for (const M of mats.slice().sort((a, b) => a.id.localeCompare(b.id))) {
     const L = lac.filter(x => x.materia === M.id).sort((a, b) => a.ordem - b.ordem);
     const A = arq.filter(x => x.materia === M.id).sort((a, b) => a.ordem - b.ordem);
@@ -944,7 +943,6 @@ export async function apagarConteudo() {
   });
   await podarRecuperacao();
 }
-export { today };
 
 // Conflitos guardados como órfãos (descobertos ao importar um banco depois do histórico): o usuário decide
 export async function resolverOrfaoConflito(n, escolha) {

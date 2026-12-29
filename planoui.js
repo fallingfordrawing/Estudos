@@ -1,5 +1,4 @@
 // planoui.js — aba Plano (próximos dias, meta, minutos por matéria, data da prova e projeção) e ajustes. A teoria é registrada na aba Módulos (1.2.4).
-// O restante do Plano (cobertura, déficit, sugestões) é da 4.5.
 import * as DB from "./db.js";
 import { today } from "./srs.js";
 import * as SS from "./sessao.js";
@@ -10,7 +9,8 @@ import { cartaoMateria, avisoMeta, feitasHTML, montarPlano, editorDia, ligarDia 
 
 const { diaDeISO, isoDeDia, num, minutosDe, metaDe } = SS;
 
-export async function viewPlano(H, abrir) {
+/** lacs: promessa das atividades, lidas uma vez ao abrir a aba (nada aqui as altera). */
+export async function viewPlano(H, abrir, lacs) {
   const { $, esc, MATS, PREF } = H, hoje = today();
   const nAg = [...H.MODN.keys()].filter(k => !H.liberado(k)).length;
   const prova = PREF.get("pref:prova") || "", dias = prova ? diaDeISO(prova) - hoje : null;
@@ -24,33 +24,33 @@ export async function viewPlano(H, abrir) {
   $("view").innerHTML = h + `</div><details class="box" id="pjBox"><summary><b>Simular outras disponibilidades até a prova</b></summary><div id="pjCorpo"></div></details>`;
   const pj = $("pjBox"), ver = () => { if (!pj.isConnected) document.removeEventListener("visibilitychange", ver); else if (document.visibilityState === "visible") conferirProjecao(H); };
   pj.ontoggle = e => { if (e.target === pj) conferirProjecao(H); }; document.addEventListener("visibilitychange", ver); // ao voltar ao app (outro dia, por exemplo) confere de novo
-  cronograma(H);
-  $("pMeta").onchange = e => { const v = SS.metaOk(e.target.value); e.target.value = v; H.setPref("pref:meta", v); cronograma(H); conferirProjecao(H, true); };
+  cronograma(H, lacs);
+  $("pMeta").onchange = e => { const v = SS.metaOk(e.target.value); e.target.value = v; H.setPref("pref:meta", v); cronograma(H, lacs); conferirProjecao(H, true); };
   // 1.2.7: só grava no botão. No iPhone, abrir o calendário vazio já preenche "hoje" e dispara `change`.
   const provaEm = () => diaDeISO($("pProva").value) != null ? $("pProva").value : "", botaoProva = () => { const b = $("pProvaOk"), v = provaEm(); b.disabled = v === (PREF.get("pref:prova") || ""); b.textContent = v || b.disabled ? "Salvar data da prova" : "Retirar data da prova"; };
   $("pProva").oninput = $("pProva").onchange = botaoProva;
-  $("pProvaOk").onclick = () => { H.setPref("pref:prova", provaEm()); botaoProva(); $("pProvaOk").textContent = provaEm() ? "Data salva" : "Data retirada"; cronograma(H); conferirProjecao(H, true); };
-  $("view").querySelectorAll(".pMin").forEach(i => i.onchange = () => { const v = SS.minutosOk(i.value); i.value = v; H.setPref("pref:min:" + i.dataset.m, v); cronograma(H); conferirProjecao(H, true); });
+  $("pProvaOk").onclick = () => { H.setPref("pref:prova", provaEm()); botaoProva(); $("pProvaOk").textContent = provaEm() ? "Data salva" : "Data retirada"; cronograma(H, lacs); conferirProjecao(H, true); };
+  $("view").querySelectorAll(".pMin").forEach(i => i.onchange = () => { const v = SS.minutosOk(i.value); i.value = v; H.setPref("pref:min:" + i.dataset.m, v); cronograma(H, lacs); conferirProjecao(H, true); });
   $("pMod").onclick = () => H.go({ v: "modulos" });
   if (abrir === "projecao") { pj.open = true; pj.scrollIntoView({ block: "start" }); }
 }
 
 /** Próximos 7 dias: hoje é o plano real (o mesmo do Início); os demais são uma projeção do mesmo planejador, numa cópia em memória. */
-async function cronograma(H, abrir) {
+async function cronograma(H, lacs, abrir) {
   const { $, esc } = H, box = $("cro"); if (!box) return;
   const mats2 = H.matsLiberadas(); if (!mats2.length) { box.hidden = !H.MODN.size; box.innerHTML = `<h2>Próximos 7 dias</h2><p class="hint">Nenhum módulo com a teoria registrada ainda. Assim que você registrar o primeiro, em Módulos, o plano aparece aqui.</p>`; return; }
   const hoje = today();
   const vez = box._vez = (box._vez || 0) + 1; box.hidden = false; if (!box.querySelector(".dia")) box.innerHTML = `<h2>Próximos 7 dias</h2><p class="hint">Calculando…</p>`;
   let dias;
-  try { dias = (await montarPlano(H, 7)).dias; }
+  try { dias = (await montarPlano(H, 7, null, await lacs)).dias; }
   catch (e) { box.innerHTML = `<h2>Próximos 7 dias</h2><p class="hint">Não foi possível montar a visão agora. O restante do Plano continua funcionando.</p>`; return; }
   if (vez !== box._vez) return; // outra mudança já pediu um cálculo mais novo
   const situacao = (d, i) => i > 0 ? " <small>(estimativa)</small>" : d.restante < 5 ? " <small>(meta cumprida; continuar é opcional)</small>" : d.completo ? " <small>(plano concluído; continuar é opcional)</small>" : d.feitas.length ? ` <small>(${d.total} min já estudados)</small>` : "";
   box.innerHTML = `<h2>Próximos 7 dias</h2><p class="hint">Hoje é o mesmo plano do Início. Os outros dias são uma estimativa: supõem que cada dia previsto foi estudado e se refazem com o que você realmente estudar. Você escolhe o que fazer em cada dia.</p>` + dias.map((d, i) => `<details class="dia" data-d="${d.dia}" ${i === 0 || d.dia === abrir ? "open" : ""}><summary><b>${esc(SS.rotuloDia(d.dia, hoje))}</b> · ${d.itens.length ? `${d.minutos} min` : i === 0 && d.completo ? "concluído" : "livre"}${situacao(d, i)}<span class="dnm">${esc(d.itens.map(x => x.nome).concat(sabadoDe(d.dia) != null ? "Revisão Semanal" : []).join(" · "))}</span></summary>${sabadoDe(d.dia) != null ? `<p class="hint">Revisão Semanal: releituras do que mais pediu atenção, no Início, ${i === 0 ? "hoje" : "neste dia"}, quando há indícios suficientes. É opcional e não ocupa os minutos do plano.</p>` : ""}
     ${i === 0 && d.feitas.length ? `<p class="hl">Já estudado hoje</p>${feitasHTML(d.feitas, esc)}${d.itens.length ? `<p class="hl">${d.voluntario ? "Se quiser continuar" : "Ainda no plano"}</p>` : ""}` : ""}${d.itens.length ? d.itens.map(x => cartaoMateria(x, H, { semBotoes: true, futuro: i > 0 })).join("") : i === 0 && d.completo ? "" : `<p class="hint">Nada pede revisão neste dia. Estude o que preferir.</p>`}
     ${d.personalizado ? `<p class="hint">Dia personalizado por você.</p>` : ""}${avisoMeta(d, esc)}<div class="hrow"><button class="sec" data-pers="${d.dia}">Personalizar o dia</button>${d.personalizado ? `<button class="sec" data-auto="${d.dia}">Voltar ao automático</button>` : ""}</div><div class="dped" id="dp${d.dia}" hidden></div></details>`).join("");
-  ligarDia(H, box, d => cronograma(H, d));
-  box.querySelectorAll("[data-pers]").forEach(b => b.onclick = () => { const dia = +b.dataset.pers; editorDia(H, $("dp" + dia), dias.find(x => x.dia === dia), mats2, () => cronograma(H, dia)); });
+  ligarDia(H, box, d => cronograma(H, lacs, d));
+  box.querySelectorAll("[data-pers]").forEach(b => b.onclick = () => { const dia = +b.dataset.pers; editorDia(H, $("dp" + dia), dias.find(x => x.dia === dia), mats2, () => cronograma(H, lacs, dia)); });
 }
 
 /* ---------- 1.2.3: projeção opcional até a prova (projecao.js) ---------- */

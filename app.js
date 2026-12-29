@@ -10,7 +10,7 @@ import * as EU from "./estatui.js";
 import * as MO from "./modulos.js";
 import { viewModulos, cronogramaHTML, cronogramaTexto, importarCronograma } from "./modulosui.js";
 
-export const APP_VERSION = "1.2.13";
+export const APP_VERSION = "1.2.14";
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const fmt = s => esc(s).replace(/\*\*(.+?)\*\*/g, "<mark>$1</mark>").replace(/\n/g, "<br>");
@@ -80,9 +80,9 @@ const modName = (M, id) => { const x = M._mods.get(id); return x ? `Módulo ${x.
 
 /* ---- estatística de uma lista de uids (sem precisar carregar as lacunas) ---- */
 function aggU(uids) {
-  const t = S.today(); let n = 0, seen = 0, ok = 0, er = 0, due = 0, dom = 0;
-  for (const u of uids) { n++; const s = PR.get(u); if (!s) continue; seen++; ok += s[3] || 0; er += s[4] || 0; if (s[0] === "d") dom++; else if (s[2] <= t) due++; }
-  const tot = ok + er; return { n, seen, ok, er, due, dom, novas: n - seen, pct: tot ? Math.round(ok / tot * 100) : null, tot };
+  let n = 0, seen = 0, ok = 0, er = 0, dom = 0;
+  for (const u of uids) { n++; const s = PR.get(u); if (!s) continue; seen++; ok += s[3] || 0; er += s[4] || 0; if (s[0] === "d") dom++; }
+  return { n, seen, dom, pct: ok + er ? Math.round(ok / (ok + er) * 100) : null };
 }
 function aviso(html) { const b = $("saveErr"); if (!b) return; if (!html) { b.hidden = true; return; } b.innerHTML = html; b.hidden = false; }
 
@@ -132,7 +132,7 @@ function makeSession(ctx) {
     $("body").innerHTML = `${artLabel(d)}${pic(d)}<p class="q">${clozeHTML(d, d.a, "good")}</p>` + (good ? "" : `<p class="hintline">Você marcou: <b>${parts(o).map(esc).join(" / ")}</b></p>`);
     $("v").textContent = good ? (st.streak >= 5 && st.streak % 5 === 0 ? `Acertou. ${st.streak} seguidas!` : "Acertou.") : "Errou."; $("v").className = "verdict " + (good ? "good" : "bad"); $("why").innerHTML = fmt(d.w);
     $("sched").innerHTML = "Treino livre: sua agenda não muda." + (good && AUTO ? `<div class="auto" id="auto"><i></i></div>` : "");
-    $("fb").hidden = false; $("bn").hidden = false; $("score").innerHTML = scoreTxt(); $("bn").focus({ preventScroll: true }); ctx.refresh();
+    $("fb").hidden = false; $("bn").hidden = false; $("score").innerHTML = scoreTxt(); $("bn").focus({ preventScroll: true });
     if (good && AUTO) { requestAnimationFrame(() => requestAnimationFrame(() => { const a = $("auto"); if (a) a.classList.add("run"); })); st.atmr = setTimeout(() => { if (st.done && st.Q[st.i] === d) next(); }, 1700); }
   };
   const next = () => { clearTimeout(st.atmr); st.i++; show(); };
@@ -142,7 +142,7 @@ function makeSession(ctx) {
     const btns = []; if (st.missed.length) btns.push(`<button id="eRetry">Refazer as ${st.missed.length} que errei</button>`);
     if (st.rest.length) btns.push(`<button class="main" id="eNext">Próxima rodada (faltam ${st.rest.length})</button>`);
     $("body").innerHTML = `<div class="sum"><p class="big">${st.hit}/${st.Q.length}</p><p class="q">${st.hit} de ${st.Q.length} certas${st.best >= 3 ? ` · melhor sequência: ${st.best}` : ""}.</p>${rows ? `<p class="why" style="margin-top:14px">${st.retry ? "Ainda errou:" : "Onde você errou:"}</p>${rows}` : `<p class="why" style="margin-top:14px">Nenhum erro nesta rodada.</p>`}${btns.length ? `<div class="endb">${btns.join("")}</div>` : ""}</div>`;
-    if ($("eRetry")) $("eRetry").onclick = () => { const L = S.shuffle(st.missed.slice()); const keep = st.rest; st.retry = true; clearTimeout(st.atmr); st.Q = L; st.rest = keep; st.i = 0; st.hit = 0; st.missed = []; st.streak = 0; show(); };
+    if ($("eRetry")) $("eRetry").onclick = () => { st.retry = true; st.Q = S.shuffle(st.missed.slice()); st.i = 0; st.hit = 0; st.missed = []; st.streak = 0; show(); };
     if ($("eNext")) $("eNext").onclick = () => { st.retry = false; st.roundN++; st.best = 0; begin(st.rest); $("count").scrollIntoView({ behavior: "smooth", block: "start" }); };
   };
   $("bn").onclick = next;
@@ -167,7 +167,7 @@ const STUDY_HTML = `
 <p class="keys">Atalhos: 1 a 4 escolhem a opção, Enter continua. Ao acertar, a próxima lacuna vem sozinha (toque em qualquer lugar para segurar).</p>
 <p class="foot">Treino livre do sistema anterior: as atividades antigas ficam pausadas. O que você faz aqui não altera memória, agenda nem progresso; as respostas só entram no registro de estudo.</p>`;
 const STATS_HTML = `<p class="next">Treino livre: o que você fizer aqui não altera sua memória, sua agenda nem seu progresso.</p>`;
-const MODES_HTML = `<div class="modes" style="grid-template-columns:1fr"><button id="mFree" class="on">Treino livre<small>todas, embaralhadas</small></button></div>`;
+const MODES_HTML = `<div class="modes"><button id="mFree" class="on">Treino livre<small>todas, embaralhadas</small></button></div>`;
 const statLine = n => `<span><b>${n}</b> ${n === 1 ? "atividade" : "atividades"}</span>`;
 
 /** Onde a pessoa errou na rodada, por grupo (módulo ou matéria) e assunto, do maior para o menor. */
@@ -215,7 +215,7 @@ async function viewMateria(m) {
     $("mods").querySelectorAll(".ar").forEach(b => b.onclick = () => { F.art = b.dataset.a; F.part = "all"; refresh(); sess.start(); jump(); });
     $("mods").querySelectorAll(".tm").forEach(b => b.onclick = () => { F.tema = b.dataset.t; F.art = "all"; F.part = "all"; refresh(); sess.start(); jump(); });
   };
-  const sess = SESSION = makeSession({ key: m, multi: false, refresh, missedRows: L => errosHTML(L, modOf, mo => modName(M, mo)), list: () => S.shuffle(D.filter(inF)) });
+  const sess = SESSION = makeSession({ key: m, multi: false, missedRows: L => errosHTML(L, modOf, mo => modName(M, mo)), list: () => S.shuffle(D.filter(inF)) });
   $("mFree").onclick = () => recomecar(sess);
   drawKinds(); refresh(); sess.start();
 }
@@ -227,7 +227,7 @@ async function viewMulti(ids) {
   setTop(ids.length === MATS.size ? "Revisão geral" : `Revisão de ${plural(ids.length, "matéria", "matérias")}`, true);
   $("view").innerHTML = `<div class="banner err" id="saveErr" hidden></div><div class="panel">${STATS_HTML}${MODES_HTML}<p class="next">Matérias: ${ids.map(m => esc(MATS.get(m).nome)).join(" · ")}.</p></div>` + STUDY_HTML;
   $("kinds").hidden = true;
-  const sess = SESSION = makeSession({ key: "multi", multi: true, refresh: () => {}, missedRows: L => errosHTML(L, d => d.m, m => MATS.get(m).nome), list: () => S.shuffle(all.slice()) });
+  const sess = SESSION = makeSession({ key: "multi", multi: true, missedRows: L => errosHTML(L, d => d.m, m => MATS.get(m).nome), list: () => S.shuffle(all.slice()) });
   $("mFree").onclick = () => recomecar(sess);
   sess.start();
 }
@@ -253,16 +253,16 @@ function bindBanners() {
   if ($("bkGo")) $("bkGo").onclick = () => go({ v: "manage", open: "backup" });
 }
 let diaHome = 0; // dia em que o Início foi desenhado
-function viewHome(lacs) { SESSION = null; diaHome = S.today(); setTop("Estudos TJ-SP", false); return viewInicio(H, lacs); }
+function viewHome(lacs) { diaHome = S.today(); setTop("Estudos TJ-SP", false); return viewInicio(H, lacs); }
 
 /* ================= estatísticas ================= */
 async function viewStats() {
-  SESSION = null; setTop("Estatísticas", false); const vale = H.tela();
+  setTop("Estatísticas", false); const vale = H.tela();
   if (!MATS.size) { $("view").innerHTML = `<div class="box"><p>Importe as lacunas primeiro (Gerenciamento).</p></div>`; return; }
-  let novo = "", DD = null; try { DD = await EU.carregar(H); novo = await EU.viewEstat(H, DD); } catch (e) { DD = null; novo = `<div class="box"><p>Não foi possível calcular as estatísticas agora. Suas respostas continuam guardadas.</p></div>`; console.error(e); }
+  let novo, DD; try { DD = await EU.carregar(H); novo = EU.viewEstat(H, DD); } catch (e) { DD = null; novo = `<div class="box"><p>Não foi possível calcular as estatísticas agora. Suas respostas continuam guardadas.</p></div>`; console.error(e); }
   if (!vale()) return;
   $("view").innerHTML = novo;
-  if (DD) EU.ligar(H, DD);
+  if (DD) EU.ligar(DD);
 }
 
 /* ================= gerenciamento ================= */
@@ -292,7 +292,7 @@ async function ocupado(btn, fn) { const box = btn && btn.closest(".box"); if (bo
 function erro(el, e) { el.innerHTML = `<div class="banner err"><b>Não foi possível concluir.</b>${esc(e && e.message || e).replace(/\n/g, "<br>")}</div>`; }
 
 async function viewManage(open) {
-  SESSION = null; setTop("Gerenciamento", false);
+  setTop("Gerenciamento", false);
   const sec = (id, t, body) => `<details id="d_${id}" ${open === id ? "open" : ""}><summary>${t}</summary>${body}</details>`;
   const opts = [...MATS.values()].map(M => `<option value="${esc(M.id)}">${esc(M.nome)}</option>`).join("");
   queueMicrotask(() => { const r = $("d_ajustes"); if (r) bindAjustes(H, r, () => viewManage("ajustes")); });
@@ -453,7 +453,7 @@ async function buscar() {
   const R = L.filter(([x]) => x.id === q || x.enunciado.toLowerCase().includes(q) || x.resposta.toLowerCase().includes(q)).slice(0, 40);
   out.innerHTML = R.length ? R.map(([x, s]) => `<div class="cf"><span class="mono">${esc(x.materia)}:${esc(x.id)}</span> · ${s}${PR.get(x.uid) ? ` · ${vTxt(PR.get(x.uid))}` : ""}<br>${esc(x.enunciado.slice(0, 200))}<br>Resposta: <b>${esc(x.resposta)}</b><div class="hrow">${s === "ativa" ? `<button data-op="arquivar" data-u="${esc(x.uid)}">Arquivar</button>` : `<button data-op="restaurar" data-u="${esc(x.uid)}">Restaurar</button>`}<button class="dang" data-op="excluir" data-u="${esc(x.uid)}">Excluir</button></div></div>`).join("") : "<p>Nada encontrado.</p>";
   out.querySelectorAll("[data-op]").forEach(b => b.onclick = async () => {
-    const [mm, id] = [b.dataset.u.split(":")[0], b.dataset.u.split(":")[1]];
+    const [mm, id] = b.dataset.u.split(":");
     if (b.dataset.op === "excluir" && !confirm("Excluir esta lacuna? O progresso dela fica guardado nos registros órfãos e há ponto de recuperação.")) return;
     try { await X.acaoLacuna(b.dataset.op, mm, id); await loadAll(); buscar(); } catch (e) { erro(out, e); }
   });
@@ -526,15 +526,20 @@ const QZ = criarQuiz(H);
 
 /* ================= navegação ================= */
 function setTop(t, back) { $("ttl").textContent = t; $("back").hidden = !back; document.title = t === "Estudos TJ-SP" ? t : t + " · Estudos TJ"; }
+async function abrirPlano(r, vale) { // as atividades são lidas uma vez e valem para o cronograma e a cobertura
+  setTop("Plano", false); const lacs = DB.getAll("lacunas", "geracao", 2); lacs.catch(() => {});
+  await viewPlano(H, r.abrir, lacs); try { await EU.planoCobertura(H, vale, await lacs); } catch (e) {}
+}
+const noInicio = () => route.v === "home" && !QZ.ativa;
 /** lacs: atividades recém-lidas (só na abertura do app). */
 async function go(r, lacs) {
-  if (SESSION) SESSION.cancelAuto();
+  if (SESSION) { SESSION.cancelAuto(); SESSION = null; } // só viewMateria e viewMulti criam outra
   if (QZ.ativa) QZ.fechar();
   route = r; const vale = H.tela(); window.scrollTo(0, 0);
   document.querySelectorAll(".tabs button").forEach(b => b.classList.toggle("on", b.dataset.v === (r.v === "mat" || r.v === "multi" ? "home" : r.v)));
   try {
-    if (r.v === "home") await viewHome(lacs); else if (r.v === "plano") { SESSION = null; setTop("Plano", false); await viewPlano(H, r.abrir); try { await EU.planoCobertura(H, vale); } catch (e) {} } else if (r.v === "mat") await viewMateria(r.m); else if (r.v === "multi") await viewMulti(r.ids);
-    else if (r.v === "modulos") { SESSION = null; setTop("Módulos", false); await viewModulos(H, r); }
+    if (r.v === "home") await viewHome(lacs); else if (r.v === "plano") { await abrirPlano(r, vale); } else if (r.v === "mat") await viewMateria(r.m); else if (r.v === "multi") await viewMulti(r.ids);
+    else if (r.v === "modulos") { setTop("Módulos", false); await viewModulos(H, r); }
     else if (r.v === "stats") await viewStats(); else if (r.v === "manage") await viewManage(r.open);
   } catch (e) { if (route !== r || QZ.ativa) return console.error(e); $("view").innerHTML = `<div class="banner err"><b>Erro ao abrir esta tela.</b>${esc(e && e.message || e)}</div>`; console.error(e); }
   if (route === r && !QZ.ativa) window.scrollTo(0, 0);
@@ -553,7 +558,7 @@ async function swSetup() {
   if (!("serviceWorker" in navigator)) return;
   try {
     const reg = await navigator.serviceWorker.register("sw.js");
-    const espera = async w => { let v = {}; try { v = await (await fetch("version.json", { cache: "no-store" })).json(); } catch (e) {} UPD = { w, versao: v.versao, notas: v.notas }; if (route.v === "home" && !SESSION && !QZ.ativa) viewHome(); else if (route.v === "manage") updInfo(); };
+    const espera = async w => { let v = {}; try { v = await (await fetch("version.json", { cache: "no-store" })).json(); } catch (e) {} UPD = { w, versao: v.versao, notas: v.notas }; if (noInicio()) viewHome(); else if (route.v === "manage") updInfo(); };
     if (reg.waiting && navigator.serviceWorker.controller) espera(reg.waiting);
     reg.addEventListener("updatefound", () => { const w = reg.installing; if (!w) return; w.addEventListener("statechange", () => { if (w.state === "installed" && navigator.serviceWorker.controller) espera(w); }); });
     navigator.serviceWorker.addEventListener("controllerchange", () => { if (aplicando) location.reload(); });
@@ -567,7 +572,7 @@ async function swSetup() {
 async function boot() {
   $("back").onclick = () => go({ v: "home" });
   document.querySelectorAll(".tabs button").forEach(b => b.onclick = () => go({ v: b.dataset.v }));
-  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && route.v === "home" && diaHome && diaHome !== S.today() && !SESSION && !QZ.ativa) go({ v: "home" }); }); // 1.2.13: o app ficou aberto e o dia virou: plano e Revisão Semanal do dia certo
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && noInicio() && diaHome && diaHome !== S.today()) go({ v: "home" }); }); // 1.2.13: o app ficou aberto e o dia virou: plano e Revisão Semanal do dia certo
   addEventListener("online", netInfo); addEventListener("offline", netInfo); netInfo();
   let g2; try { g2 = await loadAll(); aplicarAparencia(); } catch (e) {
     $("view").innerHTML = `<div class="banner err"><b>Não consegui abrir o armazenamento local.</b>${esc(e.message || e)}<br>Se estiver em navegação privada, saia dela. Feche outras abas deste app e abra de novo.</div>`; swSetup(); return;

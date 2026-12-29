@@ -68,13 +68,14 @@ export const fmtTempo = ms => { const t = Math.max(0, Math.round(ms / 1000)); re
 /* ---------- contexto do planejador (idêntico ao do simulador da 4.3) ---------- */
 /** Módulo de uma atividade (null se o assunto não existir) e as opções do planejador: as MESMAS na prévia (Início, Plano) e na sessão. */
 export const moduloDe = (Mt, l) => { const a = Mt && Mt._ass.get(l.assunto); return a ? a.modulo : null; };
+export const nomeModulo = (Mt, id) => { const x = Mt && Mt._mods.get(id); return x ? x.nome : ""; };
 export const opcoesDe = (Mt, limite, nMaterias) => ({ modulos: null, modDe: l => moduloDe(Mt, l), incDe: id => { const x = Mt._mods.get(id); return x && x.incidencia; }, limite, nMaterias });
 export async function carregarBase(materia, o = {}) {
   const dia = o.dia ?? today(), desde = Date.now() - JANELA * 86400000;
   const [lacs, mem, resp, est] = await Promise.all([
     o.lacs ? Promise.resolve(o.lacs) : DB.getAll("lacunas", "materia", materia).then(L => L.filter(apresentavel)),
     DB.getAll("memoria", "materia", materia),
-    o.resp ? Promise.resolve(o.resp.filter(r => r.t >= desde)) : DB.getAll("respostas", "t", IDBKeyRange.lowerBound(desde)), // o.resp: linhas já lidas (evita reler o log inteiro por matéria)
+    o.resp ? Promise.resolve(o.resp.filter(r => r.t >= desde)) : lerRecentes(), // o.resp: linhas já lidas (evita reler o log inteiro por matéria)
     DB.getAll("estudos", "materia", materia)]);
   // 1.2.4: lib = módulos liberados pela teoria; paus = teoria retirada pela pessoa (nada do módulo aparece até registrar de novo)
   return { materia, dia, lacs, mem: new Map(mem.map(r => [r.k, r])), resp: resp.filter(r => r.u && materiaDe(r.u) === materia), teoria: new Map(est.map(r => [r.k, r.teoria == null || r.teoria > dia ? null : r.teoria])),
@@ -172,7 +173,7 @@ export function blocosExtra(blocos) {
 }
 
 /* ---------- estado da sessão ---------- */
-/** cfg: {modo: tempo|quantidade|sequencial|livre|repescagem, blocos:[{materia, minutos?, qtd?, modulos?:[ids], fila?:[itens]}]} */
+/** cfg: {modo: tempo|quantidade|sequencial|livre|repescagem, blocos:[{materia, minutos?, qtd?, modulos?:[ids], assuntos?:[ids], bloco?: minutos do bloco inteiro, fila?:[itens]}]} */
 export function novaSessao(cfg, agora, dia) {
   return {
     v: 1, id: "s" + agora.toString(36), iniciada: agora, atualizada: agora, dia, modo: cfg.modo, cfg,
@@ -273,7 +274,6 @@ export function gravarResposta(s, a = s.atual) {
 }
 export const apagarSessao = () => enfileirar(() => DB.run(["meta"], t => t.del("meta", CHAVE)));
 export const lerSessao = () => DB.getMeta(CHAVE, null);
-/** Respostas sem memória (treino livre e repescagem não passam por aqui para a memória): um registro simples no log. */
 
 /* ---------- resumo do dia (só tempo e matérias: nada de erros ou percentuais) ---------- */
 export async function resumoDoDia(dia = today()) {
@@ -283,9 +283,9 @@ export async function resumoDoDia(dia = today()) {
   return { minutos: Math.round(ms / 60000), materias: mats.size, questoes: n };
 }
 
-/** Início: resumo do dia e último dia de estudo por matéria (uma única leitura de 28 dias). */
 /** Respostas das últimas 4 semanas (JANELA): bastam para o plano e para os avisos da semana. */
 export const lerRecentes = () => DB.getAll("respostas", "t", IDBKeyRange.lowerBound(Date.now() - JANELA * 86400000));
+/** Início: resumo do dia e último dia de estudo por matéria (uma única leitura de 28 dias). */
 export async function resumoInicio(dia = today()) {
   const rows = await lerRecentes();
   const ult = new Map(), ultAntes = new Map(), mats = new Set(), porMat = new Map(); let ms = 0, n = 0;
@@ -322,18 +322,17 @@ export async function carregarCenario(cfg) {
   }
   return cen;
 }
-/** Plano de uma matéria para `minutos`, num dia (hoje ou da projeção). extra: {dia, bloco: minutos do bloco inteiro, modulos:Set, base: base com respostas previstas} */
+/** Plano de uma matéria para `minutos`, num dia (hoje ou da projeção). extra: {dia, bloco: minutos do bloco inteiro, base: base com respostas previstas} */
 export function planejarMateria(c, minutos, extra = {}) {
   const base = extra.base || c.base, dia = extra.dia ?? base.dia;
   const ctx = base === c.base && dia === c.ctx0.dia ? Object.assign({}, c.ctx0) : montarCtx(Object.assign({}, base, { dia, tam: c.base.tam }), Object.assign({}, c.o, { minutos }));
   ctx.minutos = minutos; ctx.minutosBloco = extra.bloco || minutos;
-  if (extra.modulos) ctx.nucleos = ctx.nucleos.filter(n => extra.modulos.has(n.mod));
   return { ctx, plano: P.planejarSessao(ctx) };
 }
 /** Quantas questões esperar no ritmo típico da pessoa (o plano usa um tempo conservador e se completa durante a sessão). */
 function estimativa(ctx) {
   const ritmo = ctx.segMedio || ctx.segResp, it = ritmo < ctx.segResp ? P.planejarSessao(Object.assign({}, ctx, { segResp: ritmo })).itens : P.planejarSessao(ctx).itens;
-  return { n: it.length, novas: it.filter(x => x.tipo === "nova").length, itens: it, seg: ritmo };
+  return { n: it.length, itens: it, seg: ritmo };
 }
 /** Módulos previstos e motivos. "Comece por aqui" considera revisões em risco e dificuldades antes de conteúdo novo. */
 export function resumirPlano(ctx, plano) {
@@ -488,7 +487,7 @@ export function planoDoDia(cen, cfg, aux) {
   const total = cfg.feito ?? Math.round([...porMat.values()].reduce((s, x) => s + x.min, 0)), restante = Math.max(0, cfg.meta - total), metaOk = restante < 5;
   const over = cfg.over && cfg.over(d), alem = !!(cfg.alem && cfg.alem(d));
   // a necessidade usa a última prática ANTES de hoje: começar uma matéria não a tira do plano
-  const antes = id => { const n = cfg.ultAntes && cfg.ultAntes.has(id) ? cfg.ultAntes.get(id) : ultDe(id); return n; };
+  const antes = id => cfg.ultAntes && cfg.ultAntes.has(id) ? cfg.ultAntes.get(id) : ultDe(id);
   const cands = candidatas(cen, cfg, d, null, antes), porId = new Map(cands.map(c => [c.id, c]));
   const feito = id => porMat.get(id) || TEM;
   const g = doDia(cfg.guardado, d), alvos = (g && g.alvos) || {}, comecou = id => feito(id).n > 0;
@@ -536,9 +535,9 @@ export function planoDoDia(cen, cfg, aux) {
   const nv = {}; for (const [id, x] of porMat) if (x.n > 0) { const c = cheioDe(id); nv[id] = { a: alvoDe(id), c, i: 1 }; }
   for (const e of sel) { if (!nv[e.id]) nv[e.id] = { a: e.minutos, c: e.minutos }; else { const c = nv[e.id].c; nv[e.id].a = e.minutos < faltaDe(feito(e.id).min, c) ? Math.round(feito(e.id).min + e.minutos) : c; } }
   if (guardar || JSON.stringify(nv) !== JSON.stringify(alvos)) guardar = Object.assign(guardar || Object.assign({}, g || { d, sig: null, meta: 0, ids: [] }), { alvos: nv });
-  const feitas = [...porMat].filter(([, x]) => x.n > 0).map(([id, x]) => { const alvo = Math.round(alvoDe(id)), est = porId.has(id) ? estado(id) : "concluido"; return { id, nome: nomeDe(id), min: x.min, n: x.n, alvo, estado: est, noPlano: ids.includes(id), extra: est === "concluido" && x.min - alvo >= 5 ? Math.round(x.min - alvo) : 0 }; });
+  const feitas = [...porMat].filter(([, x]) => x.n > 0).map(([id, x]) => { const alvo = Math.round(alvoDe(id)), est = porId.has(id) ? estado(id) : "concluido"; return { id, nome: nomeDe(id), min: x.min, n: x.n, alvo, estado: est, extra: est === "concluido" && x.min - alvo >= 5 ? Math.round(x.min - alvo) : 0 }; });
   return { dia: d, voluntario, completo, personalizado: !!over, minutos: itens.reduce((s, x) => s + x.minutos, 0), itens, feitas, fora: fora.map(id => ({ id, nome: nomeDe(id) })), restante, total,
-    ajustado: !!over && ajustado && !alem, pedido, alem: !!over && alem && !metaOk ? Math.max(0, pedido - restante) : 0, ids, guardar, cands };
+    ajustado: !!over && ajustado && !alem, pedido, alem: !!over && alem && !metaOk ? Math.max(0, pedido - restante) : 0, ids, guardar };
 }
 /** Última prática de cada matéria: do que está gravado nos núcleos (não só da janela de 28 dias) e do log. */
 export function historicoMaterias(cen, cfg) {
@@ -548,7 +547,7 @@ export function historicoMaterias(cen, cfg) {
     const r = cfg.ult.get(m.id); if (r != null && (u == null || r > u)) u = r;
     if (u != null) ult.set(m.id, u); if (algum || r != null) tem.add(m.id);
   }
-  return { ult, ultDe: id => ult.has(id) ? ult.get(id) : null, nuncaDe: id => !tem.has(id) && !ult.has(id), tem };
+  return { ult, ultDe: id => ult.has(id) ? ult.get(id) : null, nuncaDe: id => !tem.has(id) && !ult.has(id) };
 }
 /** Matérias e minutos de um dia futuro: a mesma escolha de hoje, com o mesmo alongamento dos blocos. */
 export function escolherDia(cen, cfg, cands, d, virt, ult, nuncaDe) {
@@ -560,8 +559,7 @@ export function escolherDia(cen, cfg, cands, d, virt, ult, nuncaDe) {
 /** Hoje (exato) e projeção dos próximos dias. A projeção supõe que cada dia previsto foi feito, com o resultado mais provável de cada conhecimento
     (lembra se a chance estimada é ≥ 50%), numa CÓPIA em memória: revisões voltam, limites semanais vencem e nada é gravado. */
 export function projetar(cen, cfg) {
-  const aux = historicoMaterias(cen, cfg), hoje = planoDoDia(cen, cfg, aux), res = [hoje], virt = new Map(), ult = new Map(aux.ult);
-  const ultDe = id => ult.has(id) ? ult.get(id) : null, nuncaDe = id => aux.nuncaDe(id) && !ult.has(id);
+  const aux = historicoMaterias(cen, cfg), { ult, ultDe, nuncaDe } = aux, hoje = planoDoDia(cen, cfg, aux), res = [hoje], virt = new Map(); // `ult` avança a cada dia simulado; hoje já está calculado
   const simular = (x, dia) => {
     const c = cen.get(x.id); let b = virt.get(x.id); if (!b) virt.set(x.id, b = Object.assign({}, c.base, { resp: c.base.resp.slice(), mem: new Map(c.base.mem) }));
     const rel = new Map(c.ctx0.nucleos.map(n => [n.k, n.rel]));

@@ -42,7 +42,7 @@ export function desempenho(rows, rel) {
   const media = a => { const s = a.slice().sort((x, y) => x - y), teto = 3 * s[s.length >> 1]; return a.reduce((t, x) => t + Math.min(x, teto), 0) / a.length; };
   const todos = T.flatMap(x => x.ms), sg = todos.length ? media(todos) / 1000 : 45, dias = R.length ? R[R.length - 1].d - R[0].d + 1 : 0;
   const de = m => por.get(m) || { ms: [], n: 0, ok: 0 };
-  return { respostas: R.length, dias, revisoes: rev.length, longas: nLonga, ajuste: aj, erro: Math.sqrt(1 / inf + 0.0625), // 0,25 (logit) de incerteza própria do modelo
+  return { respostas: R.length, dias, revisoes: rev.length, ajuste: aj, erro: Math.sqrt(1 / inf + 0.0625), // 0,25 (logit) de incerteza própria do modelo
     seg: m => { const x = de(m); return (x.ms.length ? media(x.ms) / 1000 * x.ms.length : 0) / (x.ms.length + 10) + sg * 10 / (x.ms.length + 10); },
     p0: m => { const x = de(m); return cl((x.ok + 6 * p0) / (x.n + 6), 0.05, 0.98); },
     confianca: rev.length < 100 || dias < 14 ? "insuficiente" : rev.length < 400 || nLonga < 100 ? "preliminar" : "boa" };
@@ -82,11 +82,11 @@ function moduloNovo(c, id, i, dia) {
 export function* simular(cen0, cfg, o, ds) {
   const ini = cfg.dia, fimT = cfg.fim ?? cfg.limite - P.PADRAO.fimNovasAntes - 7, fila = (cfg.entradas || []).slice(); let meta = o.meta; const cen = new Map(), virt = new Map(), cont = new Map();
   for (const m of cfg.mats) { const c = cen0.get(m.id), mD = c.o.modDe;
-    const b = Object.assign({}, c.base, { lacs: c.base.lacs, resp: c.base.resp.slice(), mem: new Map(c.base.mem), teoria: new Map(c.base.teoria), tam: new Map(c.base.tam || []), lib: c.base.lib && new Set(c.base.lib) });
+    const b = Object.assign({}, c.base, { resp: c.base.resp.slice(), mem: new Map(c.base.mem), teoria: new Map(c.base.teoria), tam: new Map(c.base.tam || []), lib: c.base.lib && new Set(c.base.lib) });
     cen.set(m.id, { m: c.m, base: b, o: Object.assign({}, c.o, { modDe: l => l._mod || mD(l) }), ctx0: c.ctx0 }); virt.set(m.id, b); }
   const relU = new Map(); const esp = new Set(); // esp: do app, ainda sem teoria
   for (const [id, c] of cen) for (const n of conteudo(c)) { relU.set(n.k, relDe(n.rel)); if (SS.foraDaTeoria(cen0.get(id).base, n.mod, n.k)) esp.add(n.k); }
-  const aux = SS.historicoMaterias(cen, { mats: cfg.mats, ult: cfg.ult || new Map() }), ult = new Map(aux.ult), ultDe = id => ult.has(id) ? ult.get(id) : null, nuncaDe = id => aux.nuncaDe(id) && !ult.has(id);
+  const { ult, ultDe, nuncaDe } = SS.historicoMaterias(cen, { mats: cfg.mats, ult: cfg.ult || new Map() });
   const seg = new Map(cfg.mats.map(m => [m.id, ds.seg(m.id)])), p0 = new Map(cfg.mats.map(m => [m.id, ds.p0(m.id)]));
   const sorte = (k, n) => SS.rng(k + "|" + n)();                   // mesma sorte em todas as disponibilidades: a diferença entre elas é só o tempo
   const dz = new Map(), desvio = k => { let v = dz.get(k); if (v === undefined) { const r = SS.rng(k + "|z"); dz.set(k, v = Math.sqrt(-2 * Math.log(1 - r())) * Math.cos(2 * Math.PI * r()) * DESVIO); } return v; };

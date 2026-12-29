@@ -10,13 +10,14 @@ export const janela = (hoje, n = 7) => ({ de: hoje - n + 1, ate: hoje });       
 const dentro = (r, j) => r.d >= j.de && r.d <= j.ate;
 /** Listas por chave, na ordem em que aparecem; e por módulo ("matéria:módulo"), sem as respostas de atividades que saíram do app. */
 const agrupar = (L, de) => { const m = new Map(); for (const r of L) { const k = de(r), X = m.get(k); if (X) X.push(r); else m.set(k, [r]); } return m; };
+const CAMPO = { normal: "normais", duvida: "duvidas", chute: "chutes", erro: "erros" }; // classe → contador
 const porModulo = (rows, lac) => agrupar(rows.filter(r => lac.get(r.u)), r => r.u.split(":")[0] + ":" + lac.get(r.u).mod);
 
 /** Resumo de um conjunto de respostas: constância (dias, tempo) separada de desempenho (classes). */
 export function resumo(rows, j) {
   const R = j ? rows.filter(r => dentro(r, j)) : rows, reg = R.filter(r => REG(r.md)), liv = R.filter(r => !REG(r.md));
   const o = { resp: reg.length, normais: 0, duvidas: 0, chutes: 0, erros: 0, dias: new Set(reg.map(r => r.d)).size, ativ: new Set(reg.map(r => r.u)).size, nucleos: new Set(reg.map(r => r.k)).size, ms: 0, livre: liv.length };
-  for (const r of reg) { o[{ normal: "normais", duvida: "duvidas", chute: "chutes", erro: "erros" }[classe(r)]]++; o.ms += (r.ms || 0) + (r.msc || 0); }
+  for (const r of reg) { o[CAMPO[classe(r)]]++; o.ms += (r.ms || 0) + (r.msc || 0); }
   return o;
 }
 
@@ -51,6 +52,8 @@ export function indicios(rowsK) {
   for (const d of alt.values()) if (d.size >= 3) s.add("confusao");
   return [...s];
 }
+/** União dos indícios dos núcleos de uma lista de respostas (so: só destes núcleos). */
+const indiciosDe = (L, so) => { const s = new Set(); for (const [k, X] of agrupar(L, r => r.k)) if (!so || so.has(k)) for (const i of indicios(X)) s.add(i); return s; };
 export const ORIENTACAO = { inicial: "Retomar a apostila deste módulo antes de novas questões.", esquecimento: "Reforçar a informação que já tinha sido acertada.", confusao: "Comparar os conceitos semelhantes na apostila." };
 
 const PESO = { erro: 1, chute: 0.6, duvida: 0.3, normal: 0 }, RELP = { alta: 1.2, media: 1, baixa: 0.8 };
@@ -66,10 +69,9 @@ export function diagnostico(rows, lac, hoje, n = 2, dias = 7) {
     for (const r of L) { soma += PESO[classe(r)]; rel += RELP[(lac.get(r.u) || {}).rel] || 1; if (classe(r) === "erro") { if (!kd.has(r.k)) kd.set(r.k, new Set()); kd.get(r.k).add(r.d); } }
     const recor = [...kd.values()].filter(d => d.size >= 2).length;
     const taxa = (soma + 1) / (L.length + 4), score = (taxa + 0.1 * recor / nuc.size) * (rel / L.length);
-    const ind = new Set(), ass = new Map();
-    for (const X of agrupar(L, r => r.k).values()) for (const x of indicios(X)) ind.add(x);
+    const ass = new Map();
     for (const r of L) if (classe(r) !== "normal") { const l = lac.get(r.u); const a = l.ass || "—"; if (!ass.has(a)) ass.set(a, { n: 0, refs: new Set() }); const e = ass.get(a); e.n++; if (l.ref) e.refs.add(l.ref); }
-    res.push({ id, umDia: ds.size < MIN_DIAS, score, resp: L.length, nucleos: nuc.size, dias: ds.size, indicios: [...ind], assuntos: [...ass].sort((a, b) => b[1].n - a[1].n).slice(0, 3).map(([a, e]) => ({ ass: a, paginas: [...e.refs].slice(0, 3) })) });
+    res.push({ id, umDia: ds.size < MIN_DIAS, score, resp: L.length, nucleos: nuc.size, dias: ds.size, indicios: [...indiciosDe(L)], assuntos: [...ass].sort((a, b) => b[1].n - a[1].n).slice(0, 3).map(([a, e]) => ({ ass: a, paginas: [...e.refs].slice(0, 3) })) });
   }
   return res.filter(x => x.score >= 0.2).sort((a, b) => b.score - a.score || (a.id < b.id ? -1 : 1)).slice(0, n);
 }
@@ -82,12 +84,11 @@ export const sabadoDe = dia => { const s = new Date(dia * 86400000).getUTCDay();
  *  Tipo, respostas e dias vêm de todo o histórico do módulo. */
 export function prioritarios(rows, lac, hoje, n = 3) {
   const dif = r => classe(r) !== "normal", G = rows.filter(r => REG(r.md)), aberto = new Set(G.filter(r => dif(r) && r.d > hoje - 30).map(r => r.k)), V = G.filter(r => !dif(r) || aberto.has(r.k));
-  const melhor = new Map(), tudo = hoje - V.reduce((m, r) => Math.min(m, r.d), hoje) + 1;
-  for (const dias of [7, 30, tudo]) for (const x of diagnostico(V, lac, hoje, Infinity, dias)) if (!melhor.has(x.id) || x.score > melhor.get(x.id).score) melhor.set(x.id, x);
+  const melhor = new Map();
+  for (const dias of [7, 30, Infinity]) for (const x of diagnostico(V, lac, hoje, Infinity, dias)) if (!melhor.has(x.id) || x.score > melhor.get(x.id).score) melhor.set(x.id, x);
   const por = porModulo(G, lac);
   return [...melhor.values()].sort((a, b) => b.score - a.score || (a.id < b.id ? -1 : 1)).slice(0, n).map(x => {
-    const L = por.get(x.id), dias = new Set(L.map(r => r.d)).size, ind = new Set();
-    for (const [k, X] of agrupar(L, r => r.k)) if (aberto.has(k)) for (const i of indicios(X)) ind.add(i);
+    const L = por.get(x.id), dias = new Set(L.map(r => r.d)).size, ind = indiciosDe(L, aberto);
     return Object.assign({}, x, { resp: L.length, dias, umDia: dias < MIN_DIAS, indicios: Object.keys(ORIENTACAO).filter(i => ind.has(i)) });
   });
 }
@@ -152,8 +153,7 @@ export function porMateria(nucleos, mem, rows, lac, hoje) {
   const novo = () => ({ total: 0, vistos: 0, resp: 0, normais: 0, duvidas: 0, chutes: 0, erros: 0, faixas: { firme: 0, estavel: 0, consolidando: 0, reforcar: 0 } });
   const por = new Map(), pega = m => { let x = por.get(m); if (!x) por.set(m, x = Object.assign(novo(), { mods: new Map() })); return x; }, pegaM = (x, mod) => { let y = x.mods.get(mod); if (!y) x.mods.set(mod, y = novo()); return y; }, ja = new Set();
   for (const n of nucleos) { if (ja.has(n.k)) continue; ja.add(n.k); const e = mem.get(n.k), f = e && faixa(e, hoje); const x = pega(n.materia); for (const y of [x, pegaM(x, n.mod)]) { y.total++; if (e) y.vistos++; if (f) y.faixas[f]++; } }
-  const C = { normal: "normais", duvida: "duvidas", chute: "chutes", erro: "erros" };
-  for (const r of rows) { const l = lac.get(r.u); if (!REG(r.md) || !l) continue; const x = pega(r.u.split(":")[0]); for (const y of [x, pegaM(x, l.mod)]) { y.resp++; y[C[classe(r)]]++; } }
+  for (const r of rows) { const l = lac.get(r.u); if (!REG(r.md) || !l) continue; const x = pega(r.u.split(":")[0]); for (const y of [x, pegaM(x, l.mod)]) { y.resp++; y[CAMPO[classe(r)]]++; } }
   return por;
 }
 /** Matérias sem revisão inteligente na janela (falta de oportunidade, nunca dificuldade). */
@@ -167,8 +167,7 @@ export function relatorio(rows, lac, sinal, marcadas, hoje, dias = 28, agora = n
   const j = janela(hoje, dias), W = rows.filter(r => REG(r.md) && dentro(r, j)), por = porModulo(W, lac);
   const modulos = [];
   for (const [id, L] of por) {
-    const [materia, modulo] = [id.slice(0, id.indexOf(":")), id.slice(id.indexOf(":") + 1)], s = resumo(L), ind = new Set(), dif = [];
-    for (const X of agrupar(L, r => r.k).values()) for (const x of indicios(X)) ind.add(x);
+    const [materia, modulo] = [id.slice(0, id.indexOf(":")), id.slice(id.indexOf(":") + 1)], s = resumo(L), dif = [];
     const pu = agrupar(L, r => r.u);
     for (const [u, X] of pu) {
       const er = X.filter(r => classe(r) === "erro"), dv = X.filter(r => classe(r) === "duvida").length, ch = X.filter(r => classe(r) === "chute").length, dd = new Set(er.map(r => r.d)).size;
@@ -177,7 +176,7 @@ export function relatorio(rows, lac, sinal, marcadas, hoje, dias = 28, agora = n
       const rep = Object.entries(cont).sort((a, b) => b[1] - a[1])[0];
       const o = { u, erros: er.length, dias: dd, duvidas: dv, chutes: ch }; if (rep && rep[1] >= 2) o.altRep = rep[0]; dif.push(o);
     }
-    modulos.push({ materia, modulo, resp: s.resp, dias: s.dias, normais: s.normais, duvidas: s.duvidas, chutes: s.chutes, erros: s.erros, indicios: [...ind], dificuldades: dif.sort((a, b) => b.erros - a.erros).slice(0, 10) });
+    modulos.push({ materia, modulo, resp: s.resp, dias: s.dias, normais: s.normais, duvidas: s.duvidas, chutes: s.chutes, erros: s.erros, indicios: [...indiciosDe(L)], dificuldades: dif.sort((a, b) => b.erros - a.erros).slice(0, 10) });
   }
   return { formato: "tj-relatorio", versaoFormato: 1, geradoEm: agora, periodo: { de: String(j.de), ate: String(j.ate) },
     modulos: modulos.sort((a, b) => (a.materia + a.modulo < b.materia + b.modulo ? -1 : 1)),
